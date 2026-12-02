@@ -54,7 +54,7 @@ public static class LauncherUpdater
 {
     public const string DefaultOwner = "nyx2sw";
     public const string DefaultRepo = "XC2Recomp";
-    public const string FallbackVersion = "0.2.7";
+    public const string FallbackVersion = "0.2.8";
 
     static readonly string[] UpdatableRuntimeDlls =
     [

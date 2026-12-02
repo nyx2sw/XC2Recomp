@@ -25,6 +25,8 @@ const state = {
   setupProgress: null,
   dlss: { running: false },
   dlssProgress: null,
+  unburger: { running: false },
+  unburgerProgress: null,
   shaderBuild: { running: false },
   shaderProgress: null,
   updater: { currentVersion: '0.2.0', checking: false, applying: false, result: null },
@@ -826,7 +828,7 @@ function addonArtFor(addon) {
 
 function packArtStyle(pack) {
   if (!pack.id) return { bg: `url('/media/art/keyart_bg.png')`, cls: 'art-keyart' };
-  if (/^pt[-_]?br[-_]?jp$/i.test(pack.id)) {
+  if (/^(pt[-_]?br[-_]?jp|en[-_]?unburger)$/i.test(pack.id)) {
     return { bg: `url('/media/pack-thumb/${encodeURIComponent(pack.id)}.png'), url('/media/art/dlc_blades.png')`, cls: 'art-blades' };
   }
   if (/^pt[-_]?br$/i.test(pack.id)) {
@@ -835,9 +837,52 @@ function packArtStyle(pack) {
   return { bg: `url('/media/pack-thumb/${encodeURIComponent(pack.id)}.png'), url('/media/art/argentum_bg.png')`, cls: 'art-argentum' };
 }
 
+function renderUnburgerControls() {
+  const btn = $('unburgerDownloadBtn');
+  if (!btn) return;
+  const cancelBtn = $('unburgerCancelBtn');
+  const hint = $('unburgerHint');
+  const progWrap = $('unburgerProgInline');
+  const prog = state.unburgerProgress;
+  const running = !!state.unburger?.running;
+  const installedPack = (state.mods?.installedPacks || []).find(p => p.id.toLowerCase() === 'en-unburger');
+  const hasRomfs = !!state.install?.hasRomfs;
+  const playing = !!state.playing?.running;
+
+  if (hint) {
+    if (installedPack) {
+      const ver = installedPack.version ? ` (${installedPack.version})` : '';
+      const pcTag = installedPack.preservesPcMenu ? ' · Menu PC preservado' : '';
+      hint.textContent = installedPack.isActive
+        ? `Ativo${ver}${pcTag}. Use abaixo para verificar ou atualizar direto de rsc-pl/Xenoblade-2-Unburger.`
+        : `Instalado${ver}${pcTag}. Clique em Ativar no card ao lado ou atualize direto de rsc-pl/Xenoblade-2-Unburger.`;
+    } else {
+      hint.innerHTML = 'Retradução oficial em inglês fiel ao roteiro japonês por <strong>rsc-pl/Xenoblade-2-Unburger</strong>. Baixa direto do GitHub e monta o overlay local preservando o menu de PC e os arquivos base.';
+    }
+  }
+
+  btn.textContent = installedPack ? 'Atualizar Unburger' : 'Baixar & Instalar';
+  btn.classList.toggle('hidden', running);
+  btn.disabled = !hasRomfs || playing || running;
+  cancelBtn?.classList.toggle('hidden', !running);
+
+  if (progWrap) {
+    const showProg = running || (prog && !prog.isDone);
+    progWrap.classList.toggle('hidden', !showProg);
+    if (showProg && prog) {
+      $('unburgerProgFill').style.width = `${Math.max(0, Math.min(100, prog.percent || 0))}%`;
+      $('unburgerProgFill').classList.toggle('err', !!prog.isError);
+      $('unburgerProgText').textContent = `${prog.detail || prog.stage} (${Math.round(prog.percent || 0)}%)`;
+    }
+  }
+}
+
 function renderMods() {
   const m = state.mods;
-  if (!m) return;
+  if (!m) {
+    renderUnburgerControls();
+    return;
+  }
 
   const items = [
     {
@@ -846,12 +891,18 @@ function renderMods() {
       sub: 'Base original',
       active: !m.activeResourcePack
     },
-    ...(m.installedPacks || []).map(p => ({
-      id: p.id,
-      name: p.name,
-      sub: `${fmtBytes(p.sizeBytes)}`,
-      active: p.isActive
-    }))
+    ...(m.installedPacks || []).map(p => {
+      const subParts = [];
+      if (p.version && !/^ptbr_/i.test(p.version)) subParts.push(p.version);
+      subParts.push(fmtBytes(p.sizeBytes));
+      if (p.preservesPcMenu) subParts.push('Menu PC');
+      return {
+        id: p.id,
+        name: p.name,
+        sub: subParts.join(' · '),
+        active: p.isActive
+      };
+    })
   ];
   $('activePackStatus').textContent = items.length === 1 ? '1 pacote' : `${items.length} pacotes`;
 
@@ -919,6 +970,8 @@ function renderMods() {
       </div>
     `;
   }).join('');
+
+  renderUnburgerControls();
 }
 
 function renderSettings() {
@@ -937,7 +990,9 @@ function renderSettings() {
   setSelect('iniUpscale', ini['Graphics.upscale'] || 'off');
   setSelect('iniDlssPreset', ini['Graphics.dlss_preset'] || 'auto');
   setSelect('iniResolution', ini['Graphics.resolution'] || '1');
-  const jpNames = (ini['Display.resource_pack'] || '').toLowerCase() === 'pt-br-jp';
+  const activePackId = (ini['Display.resource_pack'] || '').toLowerCase();
+  const activePackMeta = (state.mods?.installedPacks || []).find(p => p.id.toLowerCase() === activePackId);
+  const jpNames = activePackId === 'pt-br-jp' || activePackId === 'en-unburger' || !!activePackMeta?.jpNames;
   const amiiboSel = $('iniAmiibo');
   if (amiiboSel && amiiboSel.options.length >= 3) {
     amiiboSel.options[1].textContent = jpNames ? 'Homura (Novo Estilo + Bônus)' : 'Pyra (Novo Estilo + Bônus)';
@@ -1838,7 +1893,11 @@ function renderOnboardingLanguage() {
     ? 'PT-BR (Nomes Originais JP)'
     : activeId === 'pt-br'
       ? 'PT-BR (Nomes Ocidentais)'
-      : 'Original do Jogo';
+      : activeId === 'en-unburger'
+        ? 'English — Unburger (JP Script)'
+        : activeId
+          ? activeId
+          : 'Original do Jogo';
   if ($('obActivePackBadge')) $('obActivePackBadge').textContent = `Ativo: ${activeLabel}`;
 
   const options = [
@@ -2363,6 +2422,9 @@ $('exportSaveBtn').addEventListener('click', () => cmd('saves.export'));
 $('modsOpenLoc').addEventListener('click', () => cmd('open.folder', { what: 'localization' }));
 $('installModZipBtn').addEventListener('click', () => cmd('mods.install.pickZip'));
 $('installModFolderBtn').addEventListener('click', () => cmd('mods.install.pickFolder'));
+$('unburgerDownloadBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('mods.unburger.download'); });
+$('unburgerCancelBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cancel', 0.8); cmd('mods.unburger.cancel'); });
+$('unburgerRepoBtn')?.addEventListener('click', () => { AudioEngine.playSfx('open', 0.75); cmd('mods.unburger.openRepo'); });
 
 // Settings subtabs & controls
 document.querySelectorAll('[data-stab]').forEach(b => {
@@ -2735,7 +2797,7 @@ if (window.chrome && window.chrome.webview) {
 
     if (m.t === 'state') {
       const prevRomfs = lastMediaRomfs;
-      for (const k of ['config', 'install', 'hardware', 'recommendation', 'presets', 'launchPlan', 'bgmTracks', 'saves', 'mods', 'ini', 'steam', 'setup', 'dlss', 'shaderBuild', 'updater', 'playing', 'logs']) {
+      for (const k of ['config', 'install', 'hardware', 'recommendation', 'presets', 'launchPlan', 'bgmTracks', 'saves', 'mods', 'ini', 'steam', 'setup', 'dlss', 'unburger', 'shaderBuild', 'updater', 'playing', 'logs']) {
         if (m[k] !== undefined) state[k] = m[k];
       }
       if (m.playing?.running) {
@@ -2769,6 +2831,10 @@ if (window.chrome && window.chrome.webview) {
       if (m.isDone) state.dlss = { running: false };
       renderDlssAndShaderControls(state.install, state.hardware);
       if (state.onboarding.open && state.onboarding.step === 1) renderOnboardingOptCards(state.hardware, state.install);
+    } else if (m.t === 'unburgerProgress') {
+      state.unburgerProgress = m;
+      if (m.isDone) state.unburger = { running: false };
+      renderUnburgerControls();
     } else if (m.t === 'shaderProgress') {
       state.shaderProgress = m;
       if (m.isDone) state.shaderBuild = { running: false };

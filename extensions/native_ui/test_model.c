@@ -230,6 +230,18 @@ int main(void) {
   poll();
   assert(apply_reply == 1 && restart_needed == 0 && !strcmp(store[amiibo_idx], "1"));
 
+  /* Starting with en-unburger preserves resource_pack and language=0 during live graphics edits */
+  snprintf(store[0], sizeof store[0], "en-unburger");
+  snprintf(store[COUNT], sizeof store[COUNT], "0");
+  poll();
+  begin_edit();
+  assert(!strcmp(staged[0], "en-unburger") && choice(0) == -1);
+  change_setting(show_fps_idx, 1);
+  request_apply();
+  poll();
+  assert(apply_reply == 1 && restart_needed == 0 &&
+         !strcmp(store[0], "en-unburger") && !strcmp(store[COUNT], "0"));
+
   puts("PASS: 3.0.1 native_menu settings model, 23 live rows (incl. Tier 1/2/3 shaders & virtual amiibo), partial apply, non-sticky restart");
   return 0;
 }

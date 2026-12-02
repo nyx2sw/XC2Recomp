@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using XC2.Core;
@@ -897,6 +899,277 @@ try
         Assert(File.ReadAllText(exe) == "old launcher" && File.ReadAllText(existing) == "old existing" &&
                !File.Exists(added) && !File.Exists(journal), "Interrupted replacements are recovered on the next startup");
     });
+
+    Check("ArhOverlayBuilder & ModManager convert Unburger SW2 & LayeredFS BDATs preserving original_menu", () =>
+    {
+        static byte[] BuildSyntheticArh1((string Path, ulong Off, uint Size)[] items)
+        {
+            var strMs = new MemoryStream();
+            strMs.WriteByte(0); // ensure every string offset >= 1 so -strOff < 0
+            var nodeNxt = new List<int> { 0 };
+            var nodePar = new List<int> { -1 };
+            var used = new HashSet<int> { 0 };
+
+            void BuildTrie(int nodeIdx, List<(int Fid, byte[] Rem)> group)
+            {
+                if (group.Count == 1)
+                {
+                    int strOff = (int)strMs.Length;
+                    strMs.Write(group[0].Rem, 0, group[0].Rem.Length);
+                    strMs.WriteByte(0);
+                    Span<byte> fidBuf = stackalloc byte[4];
+                    BinaryPrimitives.WriteInt32LittleEndian(fidBuf, group[0].Fid);
+                    strMs.Write(fidBuf);
+                    nodeNxt[nodeIdx] = -strOff;
+                    return;
+                }
+
+                var buckets = new SortedDictionary<byte, List<(int Fid, byte[] Rem)>>();
+                foreach (var item in group)
+                {
+                    byte b = item.Rem[0];
+                    if (!buckets.TryGetValue(b, out var list)) buckets[b] = list = new();
+                    list.Add((item.Fid, item.Rem[1..]));
+                }
+
+                int nxt = 1;
+                while (buckets.Keys.Any(b => used.Contains(nxt ^ b))) nxt++;
+                nodeNxt[nodeIdx] = nxt;
+
+                var children = new List<(int ChildIdx, List<(int Fid, byte[] Rem)> Sub)>();
+                foreach (var kv in buckets)
+                {
+                    int child = nxt ^ kv.Key;
+                    while (nodeNxt.Count <= child) { nodeNxt.Add(-1); nodePar.Add(-1); }
+                    used.Add(child);
+                    nodePar[child] = nodeIdx;
+                    children.Add((child, kv.Value));
+                }
+
+                foreach (var (childIdx, sub) in children)
+                    BuildTrie(childIdx, sub);
+            }
+
+            var initial = items.Select((x, idx) => (idx, Encoding.ASCII.GetBytes(x.Path))).ToList();
+            BuildTrie(0, initial);
+
+            while (strMs.Length % 4 != 0) strMs.WriteByte(0);
+            byte[] strBytes = strMs.ToArray();
+            byte[] nodeBytes = new byte[nodeNxt.Count * 8];
+            for (int i = 0; i < nodeNxt.Count; i++)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(nodeBytes.AsSpan(i * 8, 4), nodeNxt[i]);
+                BinaryPrimitives.WriteInt32LittleEndian(nodeBytes.AsSpan(i * 8 + 4, 4), nodePar[i]);
+            }
+
+            const uint keyVal = 0x13572468u;
+            uint keyRaw = keyVal ^ 0xF3F35353u;
+            Span<byte> key = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(key, keyVal);
+            byte[] encStr = (byte[])strBytes.Clone();
+            byte[] encNodes = (byte[])nodeBytes.Clone();
+            for (int i = 0; i < (encStr.Length / 4) * 4; i++) encStr[i] ^= key[i & 3];
+            for (int i = 0; i < (encNodes.Length / 4) * 4; i++) encNodes[i] ^= key[i & 3];
+
+            int strOff = 40;
+            int nodeOff = strOff + encStr.Length;
+            int ftOff = nodeOff + encNodes.Length;
+            int total = ftOff + items.Length * 24;
+            var raw = new byte[total];
+            Encoding.ASCII.GetBytes("arh1", raw.AsSpan(0, 4));
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(4, 4), 4);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(8, 4), (uint)nodeNxt.Count);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(12, 4), (uint)strOff);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(16, 4), (uint)encStr.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(20, 4), (uint)nodeOff);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(24, 4), (uint)encNodes.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(28, 4), (uint)ftOff);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(32, 4), (uint)items.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(36, 4), keyRaw);
+            Buffer.BlockCopy(encStr, 0, raw, strOff, encStr.Length);
+            Buffer.BlockCopy(encNodes, 0, raw, nodeOff, encNodes.Length);
+            for (int i = 0; i < items.Length; i++)
+            {
+                int mOff = ftOff + i * 24;
+                BinaryPrimitives.WriteUInt64LittleEndian(raw.AsSpan(mOff, 8), items[i].Off);
+                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(mOff + 8, 4), items[i].Size);
+                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(mOff + 20, 4), (uint)i);
+            }
+            return raw;
+        }
+
+        var simRoot = Path.Combine(tempRoot, "unburger_sim");
+        var dataDir = Path.Combine(simRoot, "xenoblade2_data");
+        var romfsDir = Path.Combine(dataDir, "romfs");
+        var omRomfs = Path.Combine(dataDir, "pc_ui", "original_menu", "romfs");
+        Directory.CreateDirectory(romfsDir);
+        Directory.CreateDirectory(omRomfs);
+
+        byte[] baseArd = new byte[4096];
+        Random.Shared.NextBytes(baseArd);
+        string baseArdPath = Path.Combine(romfsDir, "bf2.ard");
+        File.WriteAllBytes(baseArdPath, baseArd);
+        string baseArdSha = GameInstall.QuickSha256(baseArdPath);
+
+        (string Path, ulong Off, uint Size)[] entries =
+        [
+            ("/bdat/common.bdat", 0UL, 128u),
+            ("/bdat/gb/common_ms.bdat", 128UL, 64u),
+            ("/bdat/jp/bf01110100_ms.bdat", 256UL, 64u),
+            ("/bdat/jp/common_ms.bdat", 384UL, 64u),
+            ("/menu/image/mnu080_submenu_icon.wilay", 512UL, 64u),
+            ("/menu/object/mnu080_option.uio", 640UL, 64u),
+        ];
+        byte[] baseArh = BuildSyntheticArh1(entries);
+        string baseArhPath = Path.Combine(romfsDir, "bf2.arh");
+        File.WriteAllBytes(baseArhPath, baseArh);
+        string baseArhSha = GameInstall.QuickSha256(baseArhPath);
+
+        // Compatible original_menu overlay prefix (patches common.bdat, icon, option uio)
+        byte[] origMenuPayloadA = Encoding.ASCII.GetBytes("ORIG_COMMON_BDAT_301");
+        byte[] origMenuPayloadB = Encoding.ASCII.GetBytes("ORIG_SUBMENU_ICON");
+        byte[] origMenuPayloadC = Encoding.ASCII.GetBytes("ORIG_OPTION_UIO_LAY_pc");
+        byte[] omAppend = new byte[4096];
+        Buffer.BlockCopy(origMenuPayloadA, 0, omAppend, 0, origMenuPayloadA.Length);
+        Buffer.BlockCopy(origMenuPayloadB, 0, omAppend, 64, origMenuPayloadB.Length);
+        Buffer.BlockCopy(origMenuPayloadC, 0, omAppend, 128, origMenuPayloadC.Length);
+
+        var omIdx = new Arh1Index(baseArh);
+        byte[] omArh = omIdx.CloneRawBytes();
+        omIdx.UpdateRawEntry(omArh, 0, 4096UL, (uint)origMenuPayloadA.Length, 0u, 0u);
+        omIdx.UpdateRawEntry(omArh, 4, 4096UL + 64UL, (uint)origMenuPayloadB.Length, 0u, 0u);
+        omIdx.UpdateRawEntry(omArh, 5, 4096UL + 128UL, (uint)origMenuPayloadC.Length, 0u, 0u);
+        File.WriteAllBytes(Path.Combine(omRomfs, "bf2.arh"), omArh);
+        File.WriteAllBytes(Path.Combine(omRomfs, "bf2.ard.append"), omAppend);
+        File.WriteAllText(Path.Combine(dataDir, "pc_ui", "original_menu", "base_archive.txt"), $"4096 {baseArhSha}\n");
+
+        File.WriteAllText(Path.Combine(simRoot, "xenoblade2.exe"), "DUMMY_EXE");
+        File.WriteAllText(Path.Combine(simRoot, "xenoblade2_code.dll"), "DUMMY_DLL");
+        File.WriteAllText(Path.Combine(simRoot, "xenoblade2.ini"), "[Display]\r\nresource_pack=\r\nlanguage=1\r\n");
+
+        var install = GameInstall.Inspect(simRoot, tempRoot);
+        var mods = new ModManager(install);
+
+        // Create synthetic Unburger Switch 2 zip
+        string sw2Zip = Path.Combine(tempRoot, "Xenoblade-2-Unburger-Switch2-0-9-3.zip");
+        byte[] ubCommon = Encoding.ASCII.GetBytes("UNBURGER_COMMON_MS_BDAT_DATA");
+        byte[] ubCutscene = Encoding.ASCII.GetBytes("UNBURGER_BF01110100_DATA");
+        using (var za = ZipFile.Open(sw2Zip, ZipArchiveMode.Create))
+        {
+            using (var s = za.CreateEntry("Xenoblade 2 Unburger SW2/romfs/ub/common_ms.bdat").Open()) s.Write(ubCommon);
+            using (var s = za.CreateEntry("Xenoblade 2 Unburger SW2/romfs/ub/bf01110100_ms.bdat").Open()) s.Write(ubCutscene);
+            using (var s = za.CreateEntry("Xenoblade 2 Unburger SW2/exefs/8BEF68ED1EEBC24BF7278040E63B83F6E417E2E2.ips").Open())
+                s.Write(Encoding.ASCII.GetBytes("PATCHEOF"));
+        }
+
+        var installed = mods.InstallDroppedPack(sw2Zip);
+        Assert(installed.Id == "en-unburger", $"Expected en-unburger, got {installed.Id}");
+        Assert(installed.LanguageId == 0 && installed.JpNames && installed.PreservesPcMenu,
+            "Unburger pack metadata should set language=0, jp_names=true, preserves_pc_menu=true");
+        Assert(!Directory.Exists(Path.Combine(installed.FolderPath, "romfs", "ub")),
+            "Loose ub/ folder must not be extracted; zero-copy ARH overlay should be built instead");
+
+        string genArhPath = Path.Combine(installed.FolderPath, "romfs", "bf2.arh");
+        string genAppendPath = Path.Combine(installed.FolderPath, "romfs", "bf2.ard.append");
+        var genIdx = new Arh1Index(genArhPath);
+        byte[] genAppend = File.ReadAllBytes(genAppendPath);
+
+        var eCms = genIdx.Lookup("/bdat/jp/common_ms.bdat");
+        var eCut = genIdx.Lookup("/bdat/jp/bf01110100_ms.bdat");
+        var eOpt = genIdx.Lookup("/menu/object/mnu080_option.uio");
+        Assert(eCms != null && eCut != null && eOpt != null, "Patched & original_menu entries exist in generated ARH");
+        Assert(genAppend.AsSpan((int)(eCms!.Offset - 4096UL), (int)eCms.Size).SequenceEqual(ubCommon),
+            "common_ms.bdat payload matches in bf2.ard.append");
+        Assert(genAppend.AsSpan((int)(eCut!.Offset - 4096UL), (int)eCut.Size).SequenceEqual(ubCutscene),
+            "bf01110100_ms.bdat payload matches in bf2.ard.append");
+        Assert(genAppend.AsSpan((int)(eOpt!.Offset - 4096UL), (int)eOpt.Size).SequenceEqual(origMenuPayloadC),
+            "original_menu PC options UI payload preserved in append");
+        Assert(GameInstall.QuickSha256(baseArdPath) == baseArdSha && GameInstall.QuickSha256(baseArhPath) == baseArhSha,
+            "Base bf2.ard and bf2.arh must remain byte-for-byte untouched");
+
+        mods.SetActiveResourcePack("en-unburger");
+        var iniAfterUnburger = IniSettings.Load(install.IniPath);
+        Assert(iniAfterUnburger.Get("Display", "resource_pack") == "en-unburger" &&
+               iniAfterUnburger.Get("Display", "language") == "0",
+            "Activating en-unburger must set language=0");
+        Assert(mods.IsJpNamesPack("en-unburger"), "IsJpNamesPack must be true for en-unburger");
+
+        mods.SetActiveResourcePack("");
+        Assert(IniSettings.Load(install.IniPath).Get("Display", "language") == "1",
+            "Restoring original pack must set language=1");
+
+        // Generic LayeredFS BDAT mod conversion (bdat/gb/common_ms.bdat -> language=1)
+        string gbZip = Path.Combine(tempRoot, "Custom_GB_Fix.zip");
+        byte[] gbPayload = Encoding.ASCII.GetBytes("CUSTOM_GB_COMMON_MS");
+        using (var za = ZipFile.Open(gbZip, ZipArchiveMode.Create))
+        {
+            using var s = za.CreateEntry("romfs/bdat/gb/common_ms.bdat").Open();
+            s.Write(gbPayload);
+        }
+        var gbInstalled = mods.InstallDroppedPack(gbZip);
+        Assert(gbInstalled.Id == "Custom_GB_Fix" && gbInstalled.LanguageId == 1 && !gbInstalled.JpNames && gbInstalled.PreservesPcMenu,
+            "Generic GB BDAT mod must convert cleanly with language=1");
+
+        // Reject Switch 1 Unburger zip cleanly
+        string sw1Zip = Path.Combine(tempRoot, "Xenoblade-2-Unburger-Switch1-0-9-3.zip");
+        using (var za = ZipFile.Open(sw1Zip, ZipArchiveMode.Create))
+        {
+            using var s = za.CreateEntry("Xenoblade 2 Unburger/romfs/bdat/jp/common_ms.bdat").Open();
+            s.Write(ubCommon);
+        }
+        bool rejectedSw1 = false;
+        try { mods.InstallDroppedPack(sw1Zip); }
+        catch (InvalidDataException) { rejectedSw1 = true; }
+        Assert(rejectedSw1, "Switch 1 Unburger package must be rejected with clear error");
+
+        // Reject Zip-Slip entry cleanly
+        string evilZip = Path.Combine(tempRoot, "evil_zipslip.zip");
+        using (var za = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+        {
+            using var s = za.CreateEntry("../evil.bdat").Open();
+            s.WriteByte(1);
+        }
+        bool rejectedSlip = false;
+        try { mods.InstallDroppedPack(evilZip); }
+        catch (InvalidDataException) { rejectedSlip = true; }
+        Assert(rejectedSlip, "Zip-Slip traversal must be rejected");
+
+        // Mock GitHub Releases API download for UnburgerDownloader (socket-free HttpMessageHandler stub)
+        {
+            const string latestUrl = "https://example.invalid/releases/latest";
+            const string sw2DlUrl = "https://example.invalid/download/Xenoblade-2-Unburger-Switch2-0-9-3.zip";
+            byte[] zipBytes = File.ReadAllBytes(sw2Zip);
+            string releaseJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                tag_name = "v0.9.3",
+                html_url = "https://github.com/rsc-pl/Xenoblade-2-Unburger/releases/tag/v0.9.3",
+                assets = new[]
+                {
+                    new { name = "Xenoblade-2-Unburger-Switch1-0-9-3.zip", size = 100L, browser_download_url = "https://example.invalid/sw1.zip" },
+                    new { name = "Xenoblade-2-Unburger-Switch2-0-9-3.zip", size = (long)zipBytes.Length, browser_download_url = sw2DlUrl }
+                }
+            });
+
+            using var mockHandler = new StubHttpMessageHandler(req =>
+            {
+                if (req.RequestUri?.ToString() == latestUrl)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(releaseJson, Encoding.UTF8, "application/json") };
+                if (req.RequestUri?.ToString() == sw2DlUrl)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            var dlRes = UnburgerDownloader.DownloadAndInstallLatestAsync(
+                install, null, CancellationToken.None, apiUrlOverride: latestUrl, httpHandlerOverride: mockHandler).GetAwaiter().GetResult();
+
+            Assert(dlRes.Success && dlRes.Version == "v0.9.3" && dlRes.PackId == "en-unburger" && dlRes.ReplacedFiles == 2,
+                "UnburgerDownloader must select Switch2 zip, download, and build overlay");
+            var postMods = mods.Inspect();
+            var ubPack = postMods.InstalledPacks.FirstOrDefault(p => p.Id == "en-unburger");
+            Assert(ubPack != null && ubPack.Version == "v0.9.3" && ubPack.PreservesPcMenu,
+                "ModManager.Inspect must report version v0.9.3 from manifest.json");
+        }
+    });
 }
 finally
 {
@@ -905,3 +1178,9 @@ finally
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        => Task.FromResult(responder(request));
+}

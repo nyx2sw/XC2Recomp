@@ -296,10 +296,10 @@
               <div class="dlc-grid" id="addonsGrid"></div>
             </div>
 
-            <aside class="col-side">
+            <aside class="col-side scroll-y">
               <div class="xc-sys-win side-panel" id="modDropZone">
                 <h3>Adicionar mod</h3>
-                <p class="panel-desc">Arraste um arquivo .zip ou pasta para esta janela, ou selecione abaixo.</p>
+                <p class="panel-desc">Arraste um .zip ou pasta para esta janela (inclui mods BDAT da Switch 2 como Xenoblade-2-Unburger), ou selecione abaixo.</p>
                 <div class="side-actions">
                   <button class="xc-btn primary full" id="installModZipBtn" data-f>Instalar arquivo .zip</button>
                   <button class="xc-btn ghost full" id="installModFolderBtn" data-f>Escolher pasta</button>
@@ -307,6 +307,23 @@
                 <p class="side-footnote">
                   Pacotes são mantidos separados e nunca modificam os arquivos originais do jogo.
                 </p>
+              </div>
+
+              <div class="xc-sys-win side-panel" id="unburgerPanel">
+                <h3>Unburger (EN · Roteiro JP)</h3>
+                <p class="panel-desc" id="unburgerHint">
+                  Retradução oficial em inglês fiel ao roteiro japonês por <strong>rsc-pl/Xenoblade-2-Unburger</strong>.
+                  Baixa direto do GitHub e monta o overlay local preservando o menu de PC e os arquivos base.
+                </p>
+                <div class="inline-prog-wrap hidden" id="unburgerProgInline">
+                  <div class="setup-bar"><div class="setup-bar-fill" id="unburgerProgFill" style="width:0%"></div></div>
+                  <small id="unburgerProgText">—</small>
+                </div>
+                <div class="side-actions">
+                  <button class="xc-btn primary full" id="unburgerDownloadBtn" type="button" data-f>Baixar &amp; Instalar</button>
+                  <button class="xc-btn danger full hidden" id="unburgerCancelBtn" type="button" data-f>Cancelar</button>
+                  <button class="xc-btn ghost full" id="unburgerRepoBtn" type="button" data-f>Ver no GitHub</button>
+                </div>
               </div>
             </aside>
           </div>

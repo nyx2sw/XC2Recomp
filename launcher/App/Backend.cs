@@ -24,6 +24,8 @@ public sealed class Backend
     SetupPreflightResult? lastSetupPreflight;
     CancellationTokenSource? dlssCts;
     bool dlssRunning;
+    CancellationTokenSource? unburgerCts;
+    bool unburgerRunning;
     CancellationTokenSource? shaderCts;
     bool shaderRunning;
     CancellationTokenSource? updateCts;
@@ -338,6 +340,8 @@ public sealed class Backend
                 break;
 
             case "mods.activate":
+                if (unburgerRunning)
+                    throw new InvalidOperationException("Aguarde a instalação do Unburger terminar.");
                 if (playing || GameRunner.IsGameRunning())
                     throw new InvalidOperationException("Feche o jogo antes de trocar pacotes de tradução ou mods.");
                 var packId = (string?)m["id"] ?? "";
@@ -349,6 +353,8 @@ public sealed class Backend
                 break;
 
             case "mods.install.pickZip":
+                if (unburgerRunning)
+                    throw new InvalidOperationException("Aguarde a instalação do Unburger terminar.");
                 if (playing || GameRunner.IsGameRunning())
                     throw new InvalidOperationException("Feche o jogo antes de instalar mods.");
                 var zip = host.PickFile("Selecionar pacote de tradução ou mod (.zip)", "Arquivo ZIP (*.zip)", "*.zip");
@@ -356,11 +362,15 @@ public sealed class Backend
                 {
                     var installed = new ModManager(install).InstallDroppedPack(zip);
                     PushMods();
+                    PushIni();
+                    PushSaves();
                     Toast($"'{installed.Name}' instalado com sucesso.");
                 }
                 break;
 
             case "mods.install.pickFolder":
+                if (unburgerRunning)
+                    throw new InvalidOperationException("Aguarde a instalação do Unburger terminar.");
                 if (playing || GameRunner.IsGameRunning())
                     throw new InvalidOperationException("Feche o jogo antes de instalar mods.");
                 var modDir = host.PickFolder("Selecionar pasta do mod ou tradução");
@@ -368,8 +378,22 @@ public sealed class Backend
                 {
                     var installed = new ModManager(install).InstallDroppedPack(modDir);
                     PushMods();
+                    PushIni();
+                    PushSaves();
                     Toast($"'{installed.Name}' instalado com sucesso.");
                 }
+                break;
+
+            case "mods.unburger.download":
+                HandleUnburgerDownload();
+                break;
+
+            case "mods.unburger.cancel":
+                HandleUnburgerCancel();
+                break;
+
+            case "mods.unburger.openRepo":
+                Process.Start(new ProcessStartInfo(UnburgerDownloader.OfficialRepoUrl) { UseShellExecute = true });
                 break;
 
             case "settings.save":
@@ -752,6 +776,94 @@ public sealed class Backend
         }
     }
 
+    void HandleUnburgerDownload()
+    {
+        if (unburgerRunning)
+            throw new InvalidOperationException("O download do Xenoblade 2 Unburger já está em andamento.");
+        if (playing || GameRunner.IsGameRunning())
+            throw new InvalidOperationException("Feche o jogo antes de baixar ou instalar o Unburger.");
+        if (!install.HasRomfs)
+            throw new InvalidOperationException("Instale o arquivo .nup da Switch 2 Edition 3.0.1 primeiro.");
+
+        unburgerRunning = true;
+        unburgerCts?.Dispose();
+        unburgerCts = new CancellationTokenSource();
+        var ct = unburgerCts.Token;
+        PushState("unburger", new { running = true });
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await UnburgerDownloader.DownloadAndInstallLatestAsync(install, prog =>
+                {
+                    Send(new JsonObject
+                    {
+                        ["t"] = "unburgerProgress",
+                        ["stage"] = prog.Stage,
+                        ["percent"] = Math.Round(prog.Percent, 1),
+                        ["detail"] = prog.Detail,
+                        ["isDone"] = prog.IsDone,
+                        ["isError"] = prog.IsError
+                    });
+                }, ct);
+
+                unburgerRunning = false;
+                bool wasActive = IniSettings.Load(install.IniPath)
+                    .Get("Display", "resource_pack", "")
+                    .Equals(res.PackId, StringComparison.OrdinalIgnoreCase);
+
+                PushState("unburger", new { running = false });
+                PushMods();
+                PushIni();
+                PushSaves();
+                Toast(wasActive
+                    ? $"Unburger {res.Version} atualizado com sucesso!"
+                    : $"Unburger {res.Version} instalado! Clique em Ativar no card para usar.", "decide");
+            }
+            catch (OperationCanceledException)
+            {
+                unburgerRunning = false;
+                Send(new JsonObject
+                {
+                    ["t"] = "unburgerProgress",
+                    ["stage"] = "Cancelado",
+                    ["percent"] = 0,
+                    ["detail"] = "Download do Unburger cancelado.",
+                    ["isDone"] = true,
+                    ["isError"] = true
+                });
+                PushState("unburger", new { running = false });
+                Toast("Download do Unburger cancelado.", isError: true);
+            }
+            catch (Exception ex)
+            {
+                unburgerRunning = false;
+                LauncherLog.Write($"unburger download failed: {ex.Message}");
+                Send(new JsonObject
+                {
+                    ["t"] = "unburgerProgress",
+                    ["stage"] = "Erro",
+                    ["percent"] = 0,
+                    ["detail"] = ex.Message,
+                    ["isDone"] = true,
+                    ["isError"] = true
+                });
+                PushState("unburger", new { running = false });
+                Toast($"Erro ao instalar Unburger: {ex.Message}", isError: true);
+            }
+        });
+    }
+
+    void HandleUnburgerCancel()
+    {
+        if (unburgerRunning && unburgerCts != null && !unburgerCts.IsCancellationRequested)
+        {
+            unburgerCts.Cancel();
+            Toast("Cancelando download do Unburger...");
+        }
+    }
+
     void HandleDlssPickLocal()
     {
         if (dlssRunning)
@@ -947,8 +1059,12 @@ public sealed class Backend
             return;
         }
 
+        if (unburgerRunning)
+            throw new InvalidOperationException("Aguarde a instalação do Unburger terminar antes de instalar outros mods.");
         var pack = new ModManager(install).InstallDroppedPack(filePath);
         PushMods();
+        PushIni();
+        PushSaves();
         Toast($"'{pack.Name}' instalado com sucesso.");
     }
 
@@ -1370,7 +1486,8 @@ public sealed class Backend
     // ==================== State Push Helpers ====================
 
     bool IsJpNamesActive() =>
-        IniSettings.Load(install.IniPath).Get("Display", "resource_pack", "").Equals("pt-br-jp", StringComparison.OrdinalIgnoreCase);
+        new ModManager(install).IsJpNamesPack(
+            IniSettings.Load(install.IniPath).Get("Display", "resource_pack", ""));
 
     void PushFullState(bool includeHashes)
     {
@@ -1399,6 +1516,7 @@ public sealed class Backend
             setupPipeline = new { setupPipeline.StatusName, setupPipeline.IsAvailable },
             setup = new { running = setupRunning, preflight = lastSetupPreflight, statusName = setupPipeline.StatusName, isAvailable = setupPipeline.IsAvailable },
             dlss = new { running = dlssRunning },
+            unburger = new { running = unburgerRunning },
             shaderBuild = new { running = shaderRunning },
             updater = BuildUpdaterPayload(),
             playing = new { running = playing, profile = activeLaunchProfile, startedAt = playingSince.ToString("HH:mm:ss") },
