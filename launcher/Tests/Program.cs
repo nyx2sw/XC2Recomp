@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using XC2.Core;
@@ -34,6 +36,55 @@ Directory.CreateDirectory(tempRoot);
 
 try
 {
+    Check("Save history is per install, with no writes into mounted saves", () =>
+    {
+        var target = Path.Combine(tempRoot, "instalação A");
+        var psi = new System.Diagnostics.ProcessStartInfo { WorkingDirectory = target, UseShellExecute = false };
+        psi.Environment["SNX_XC2_HISTORY"] = "other";
+        Assert(GameRunner.PrepareSaveHistory(psi), "prepare");
+        var dir = Path.Combine(target, "save-history");
+        Assert(Directory.Exists(dir) && psi.Environment["SNX_XC2_HISTORY"] == "save-history", "bad history location");
+        File.WriteAllText(Path.Combine(dir,"keep"),"before");
+        Assert(GameRunner.PrepareSaveHistory(psi) && File.ReadAllText(Path.Combine(dir,"keep"))=="before","lost history");
+        Assert(!Directory.Exists(Path.Combine(target,"xenoblade2_data")), "touched guest data");
+    });
+    Check("Save history fails gracefully when unavailable", () =>
+    {
+        var target = Path.Combine(tempRoot, "blocked");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "save-history"),"keep");
+        var psi = new System.Diagnostics.ProcessStartInfo { WorkingDirectory = target, UseShellExecute = false };
+        Assert(!GameRunner.PrepareSaveHistory(psi) && !psi.Environment.ContainsKey("SNX_XC2_HISTORY"), "history not disabled");
+        Assert(File.ReadAllText(Path.Combine(target,"save-history"))=="keep","overwritten");
+    });
+    Check("CpuCheck names what an old processor lacks and passes this one", () =>
+    {
+        Assert(CpuCheck.Problem() == null, "this PC");
+        Assert(CpuCheck.Problem(true, ("AVX2", true), ("BMI2", true)) == null, "complete");
+        var old = CpuCheck.Problem(true, ("AVX2", false), ("FMA", true), ("BMI2", false));
+        Assert(old != null && old.Contains("falta AVX2, BMI2") && old.Contains("Xeon E5 v3"), old ?? "null");
+        Assert(CpuCheck.Problem(false) != null, "not x64");
+    });
+
+    Check("Lang follows Windows, knows every sentence in every language and leaves names alone", () =>
+    {
+        Assert(Lang.Pick(["pt-BR", "en-US"]) == "pt" && Lang.Pick(["pt-PT"]) == "pt" && Lang.Pick(["ja-JP"]) == "ja", "first choice");
+        Assert(Lang.Pick(["zh-CN", "fr-CA"]) == "fr" && Lang.Pick(["ko-KR"]) == "en" && Lang.Pick([]) == "en", "what the launcher does not speak");
+        Assert(Lang.Normalize("xx") == "auto" && Lang.Normalize(null) == "auto" && Lang.Resolve("de") == "de", "stored choice");
+        var i18n = "";
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null && !Directory.Exists(i18n); d = d.Parent) i18n = Path.Combine(d.FullName, "ui", "i18n");
+        Lang.Open = name => File.Exists(Path.Combine(i18n, Path.GetFileName(name))) ? File.OpenRead(Path.Combine(i18n, Path.GetFileName(name))) : null;
+        var keys = Lang.Load("en").Keys.ToHashSet();
+        Assert(keys.Count > 700, $"english: {keys.Count}");
+        foreach (var l in Lang.Known.Where(l => l != "pt"))
+            Assert(Lang.Load(l).Count == keys.Count && Lang.Load(l).Keys.All(keys.Contains), l);
+        Lang.Use("en");
+        Assert(Lang.T("Feche o jogo primeiro.") == "Close the game first." && Lang.T("Versão v0.5.0 disponível.") == "Version v0.5.0 is available." && Lang.T("Rex") == "Rex", "translate");
+        Lang.Use("pt");
+        Assert(Lang.T("Feche o jogo primeiro.") == "Feche o jogo primeiro.", "portuguese is the source");
+        Assert(new LauncherConfig().Language == "auto" && Lang.GameLanguage("ja") == "0" && Lang.GameLanguage("pt") == null, "defaults");
+    });
+
     Check("PresenceNames loads bilingual tables", () =>
     {
         var pn = PresenceNames.Current;
@@ -83,6 +134,56 @@ try
         Assert(reloaded.Get("Graphics", "upscale") == "dlss_native", "upscale updated");
         Assert(reloaded.Get("Display", "resource_pack") == "ptbr", "resource_pack updated");
         Assert(reloaded.Get("Display", "new_key") == "42", "new_key inserted in Display");
+    });
+
+    Check("The pictures of the first screen: only the exact files, only what is missing, never an exception", () =>
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "xc_art_" + Guid.NewGuid().ToString("N"));
+        var asked = new List<string>();
+        try
+        {
+            bool Try(Func<HttpRequestMessage, HttpResponseMessage> answer) => CollectionArt.EnsureAsync(folder, new Answers(r => { lock (asked) asked.Add(r.RequestUri!.ToString()); return answer(r); })).GetAwaiter().GetResult();
+            HttpResponseMessage With(byte[] b) => new(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(b) };
+            if (Try(_ => throw new HttpRequestException("no internet")) || Try(_ => new(System.Net.HttpStatusCode.NotFound)) || Try(_ => With(new byte[9 << 20])) || Try(_ => With("<html>"u8.ToArray()))) throw new Exception("took something it should not");
+            if (Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any()) throw new Exception("left something behind");
+            if (asked.Any(u => !u.StartsWith("https://www.nintendo.com/"))) throw new Exception("another address");
+            var site = Environment.GetEnvironmentVariable("XC_ART_COPY");
+            if (site is { Length: > 0 })
+            {
+                HttpResponseMessage Right(HttpRequestMessage r) => With(File.ReadAllBytes(Path.Combine(site, CollectionArt.Files.Single(f => r.RequestUri!.ToString().EndsWith(f.Page)).Name)));
+                if (!Try(Right) || !CollectionArt.Complete(folder)) throw new Exception("right files refused");
+                File.Delete(Path.Combine(folder, "2.jpg")); asked.Clear();
+                if (!Try(Right) || asked.Count != 1) throw new Exception("asked for more than what was missing");
+                asked.Clear();
+                if (Try(Right) || asked.Count != 0) throw new Exception("asked with everything here");
+            }
+        }
+        finally { try { Directory.Delete(folder, true); } catch { } }
+    });
+
+    Check("GameAudioThree reads the music of Xenoblade 3 from the player's own copy", () =>
+    {
+        const string folder = "E:/Xenoblade 3/XC3-PC/lab60";
+        var none = new GameAudioThree(Path.GetTempPath());
+        if (none.List("").Length != 0 || none.List("C:/nada").Length != 0 || none.GetOgg("C:/nada", "title") != null) throw new Exception("found music where there is none");
+        if (!File.Exists(folder + "/xenoblade3_data/addons/010074f013263009.romfs")) return;
+        var cache = Path.Combine(Path.GetTempPath(), "xc3_music_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var three = new GameAudioThree(cache);
+            if (three.List(folder).Length != 4) throw new Exception("tracks missing");
+            foreach (var t in three.List(folder))
+            {
+                var ogg = three.GetOgg(folder, t.Id)!.Value.Data;
+                if (ogg.Length < 5 << 20 || ogg[0] != 'O' || ogg[3] != 'S') throw new Exception(t.Title);
+                if (Environment.GetEnvironmentVariable("XC3_MUSIC_OUT") is { Length: > 0 } to) { Directory.CreateDirectory(to); File.WriteAllBytes(Path.Combine(to, t.Id + ".ogg"), ogg); }
+            }
+            if (three.GetOgg(folder, "../x") != null) throw new Exception("unknown id accepted");
+            bool refused = false;
+            try { GameAudioThree.WemToOgg(new byte[200]); } catch (InvalidDataException) { refused = true; }
+            if (!refused) throw new Exception("garbage accepted");
+        }
+        finally { try { Directory.Delete(cache, true); } catch { } }
     });
 
     Check("GameAudio transmuxes m01.nop to valid OggOpus and decodes system.pck PTADPCM to WAV", () =>
@@ -594,10 +695,12 @@ try
 
     Check("GameRunner.RecommendPreset & LauncherConfig onboarding fields cover multi-vendor hardware cleanly", () =>
     {
-        var baseInst = GameInstall.Inspect(testInstallDir, projectRoot, computeHashes: false);
+        var baseInst = GameInstall.Inspect(testInstallDir, projectRoot, computeHashes: false) with { HasDlss = true };
 
         var rtx1440 = new HardwareInfo("NVIDIA GeForce RTX 5070", "NVIDIA", true, 12.0, 2560, 1440, 144, 32, 100, 60, "F:", true);
         var rec1 = GameRunner.RecommendPreset(rtx1440, baseInst);
+        var noPlugin = GameRunner.RecommendPreset(rtx1440, baseInst with { HasDlss = false });
+        Assert(!noPlugin.UpscalerLabel.Contains("DLSS"), "DLSS offered without local support");
         Assert(rec1.RecommendedPresetId == "120_1440_dlaa", $"Expected 120_1440_dlaa, got {rec1.RecommendedPresetId}");
         Assert(rec1.UpscalerLabel.Contains("DLSS"), $"Expected DLSS label, got {rec1.UpscalerLabel}");
         Assert(rec1.DiskWarning == null, "Healthy disk should not warn");
@@ -608,7 +711,7 @@ try
 
         var rx580 = new HardwareInfo("AMD Radeon RX 580", "AMD", false, 4.0, 1920, 1080, 60, 16, 12, 8, "F:", false);
         var rec3 = GameRunner.RecommendPreset(rx580, baseInst with { HasDlss = false });
-        Assert(rec3.RecommendedPresetId == "60_1080_dlaa", $"Expected 60_1080_dlaa, got {rec3.RecommendedPresetId}");
+        Assert(rec3.RecommendedPresetId == "60_1080_qual", $"Expected 60_1080_qual, got {rec3.RecommendedPresetId}");
         Assert(rec3.UpscalerLabel.Contains("FSR 3.1"), $"Expected FSR 3.1 label, got {rec3.UpscalerLabel}");
         Assert(rec3.DiskWarning != null, "Low disk should populate warning");
 
@@ -616,6 +719,57 @@ try
         var rec4 = GameRunner.RecommendPreset(mid1080, baseInst with { HasDlss = false });
         Assert(rec4.RecommendedPresetId == "120_1080_dlaa", $"Expected 120_1080_dlaa, got {rec4.RecommendedPresetId}");
         Assert(rec4.UpscalerLabel.Contains("XeSS"), $"Expected XeSS label, got {rec4.UpscalerLabel}");
+
+        // Speed, not memory alone: a 12 GB RTX 3060 is no 5070, a new small card is not an old small one
+        (string Name, int? Points)[] cards = [("NVIDIA GeForce RTX 5070",100),("NVIDIA GeForce RTX 5070 Ti",125),("NVIDIA GeForce RTX 4070 SUPER",105),
+            ("NVIDIA GeForce GTX 1060 6GB",24),("NVIDIA GeForce GTX 1660 Ti",35),("NVIDIA GeForce RTX 3050 Laptop GPU",24),("NVIDIA GeForce GTX 1050 Ti",13),
+            ("AMD Radeon RX 6750 XT",72),("AMD Radeon RX 580 Series",24),("AMD Radeon RX 7900 XTX",120),("AMD Radeon RX 6600M",31),("Radeon RX Vega 64",38),
+            ("Intel(R) Arc(TM) A750 Graphics",46),("Intel(R) Arc(TM) B580 Graphics",62),("Intel(R) UHD Graphics 770",8),("AMD Radeon(TM) Graphics",8),("GPU Vulkan",null)];
+        foreach (var (name, points) in cards) Assert(GpuTier.Score(name) == points, $"{name}: {GpuTier.Score(name)?.ToString() ?? "null"}");
+        var r3060 = new HardwareInfo("NVIDIA GeForce RTX 3060", "NVIDIA", true, 12.0, 2560, 1440, 144, 32, 100, 60, "F:", true);
+        Assert(GameRunner.RecommendPreset(r3060, baseInst).RecommendedPresetId == "60_1440_dlaa", "RTX 3060 treated as a strong card");
+        Assert(!GpuTier.IsLight(rtx1440) && GpuTier.IsStrong(rtx1440) && GpuTier.IsLight(rx580) && !GpuTier.IsLight(mid1080), "GPU tiers");
+
+        // Xenoblade 3: the simple card's start fills only what was never saved
+        try
+        {
+            CollectionGraphics.LightGpu = true;
+            var first = CollectionGraphics.LaunchValues(null);
+            Assert(first["resolution"] == "1.25" && first["upscale"] == "auto", "XC3 start for a simple card");
+            var kept = CollectionGraphics.LaunchValues(new() { ["resolution"] = "2.5", ["upscale"] = "dlss_native" });
+            Assert(kept["resolution"] == "2.5" && kept["upscale"] == "dlss_native", "XC3 saved settings replaced");
+        }
+        finally { CollectionGraphics.LightGpu = false; }
+        Assert(CollectionGraphics.LaunchValues(null)["resolution"] == "1.6667", "XC3 usual start changed");
+
+        // The person's own set gets the same protection of the 4K screens as a preset of its size
+        var ownDir = Path.Combine(tempRoot, "own"); Directory.CreateDirectory(ownDir);
+        var ownInst = baseInst with { InstallDir = ownDir, IniPath = Path.Combine(ownDir, "xenoblade2.ini") };
+        string? Own(string size) { File.WriteAllText(ownInst.IniPath, $"[Graphics]\nresolution={size}\nupscale=dlss_native\n");
+            return GameRunner.BuildPlan(ownInst, new LauncherConfig { Preset = "custom" }, rtx1440).EnvVars.GetValueOrDefault("SNX_VK_NATIVE_SIZES"); }
+        Assert(Own("2.5") == "3840x2160,3072x1728" && Own("3.75") != null && Own("1.875") == null && Own("1") == null, "4K screens in the own set");
+
+        // What changed in the game's menu stays; a preset as it was written, or with FSR in place of DLSS, does not count
+        LauncherConfig? Adopt(string size, string up, string fps, string preset = "120_1440_dlaa") {
+            File.WriteAllText(ownInst.IniPath, $"[Graphics]\nresolution={size}\nupscale={up}\n[Performance]\nfps_limit={fps}\n");
+            var c = new LauncherConfig { Preset = preset }; return GameRunner.AdoptGameChanges(ownInst, c, rtx1440) ? c : null; }
+        Assert(Adopt("2.5", "dlss_native", "120") == null && Adopt("2.5", "fsr3_native", "120") == null && Adopt("1", "auto", "game", "original") == null, "preset kept");
+        Assert(Adopt("2.5", "dlss_native", "0") is { Preset: "custom", CustomXc2Fps: 0 } && Adopt("2.5", "dlss_quality", "120") is { Preset: "custom", CustomXc2Fps: 120 }, "game's menu lost");
+        Assert(Adopt("2", "dlss_native", "90", "custom") is { Preset: "custom", CustomXc2Fps: 90 } && Adopt("2", "dlss_native", "120", "custom") == null, "own set keeps the game's limit");
+        // A new installation opens on what suits the computer, and leaves alone who has chosen or finished the guide
+        var simple = rtx1440 with { GpuName = "NVIDIA GeForce GTX 1050", GpuVramGb = 2 };
+        var firstRun = new LauncherConfig(); Assert(GameRunner.StartFromRecommended(ownInst, firstRun, simple) && firstRun.Preset == "60_1080_qual" && firstRun.CustomXc2Fps == 60, "first run: " + firstRun.Preset);
+        Assert(!GameRunner.StartFromRecommended(ownInst, new LauncherConfig { PresetChosen = true }, simple) && !GameRunner.StartFromRecommended(ownInst, new LauncherConfig { OnboardingCompleted = true }, simple), "chosen preset lost");
+
+        // Xenoblade 2's reach: only a pack that is there, never with the console preset, and the old config opens as the original
+        var reachDir = Path.Combine(tempRoot, "reach"); Directory.CreateDirectory(reachDir);
+        File.WriteAllText(Path.Combine(reachDir, "mae-distance-xc2-long.bin"), "x");
+        var reachInst = baseInst with { InstallDir = reachDir };
+        string? Reach(string level, string preset = "120_1440_dlaa") =>
+            GameRunner.BuildPlan(reachInst, new LauncherConfig { Preset = preset, Xc2Distance = level }, rtx1440).EnvVars.GetValueOrDefault("SNX_XC2_DISTANCE");
+        Assert(Reach("original") == null && Reach("max") == null && Reach("lixo") == null && Reach("long", "original") == null, "XC2 reach leaked");
+        Assert(Reach("long") == Path.Combine(reachDir, "mae-distance-xc2-long.bin"), "XC2 reach not passed");
+        Assert(new LauncherConfig().Xc2Distance == "auto" && (Reach("auto") != null) == GpuTier.IsStrong(rtx1440) && Reach("auto", "original") == null, "XC2 reach default");
 
         // Config onboarding persistence round-trip
         var cfgPath = Path.Combine(tempRoot, "onboarding_config.json");
@@ -678,6 +832,41 @@ try
         Console.WriteLine($"       ShaderCatalogBuilder C# parity OK: {res.UniqueShaders:N0} shaders ({res.SizeBytes / 1048576.0:F1} MiB) in {res.ElapsedSeconds:F1}s");
     });
 
+    Check("Launcher restores a complete original-menu overlay after a legacy update", () =>
+    {
+        var root = Path.Combine(tempRoot, "legacy-menu-update");
+        var runtime = Path.Combine(root, "runtime");
+        var games = Path.Combine(root, "games");
+        var installed = Path.Combine(games, "xenoblade2_data", "pc_ui");
+        Directory.CreateDirectory(installed);
+        var files = new[] { "original_menu/base_archive.txt", "original_menu/romfs/bf2.arh", "original_menu/romfs/bf2.ard.append" };
+        string Portable(string file) => Path.Combine(runtime, "pc_ui", file);
+        Stream OpenResource(string file) => new MemoryStream(Encoding.UTF8.GetBytes(file));
+        Directory.CreateDirectory(Path.GetDirectoryName(Portable(files[0]))!);
+        File.WriteAllText(Path.Combine(runtime, "xenoblade2.exe"), "UPDATED_RUNTIME");
+        File.WriteAllText(Path.Combine(games, "xenoblade2.exe"), "UPDATED_RUNTIME");
+        File.WriteAllText(Portable(files[0]), "PARTIAL_OLD_OVERLAY");
+
+        bool failed = false;
+        try
+        {
+            LauncherUpdater.SyncBundledRuntimeIfOutdated(root, games, file => file == files[2] ? null : OpenResource(file));
+        }
+        catch (InvalidDataException) { failed = true; }
+        Assert(failed && File.ReadAllText(Portable(files[0])) == "PARTIAL_OLD_OVERLAY" &&
+               !File.Exists(Portable(files[1])) && !File.Exists(Path.Combine(installed, files[0])),
+               "A missing resource must leave the partial old overlay and active install untouched");
+
+        var (copied, _) = LauncherUpdater.SyncBundledRuntimeIfOutdated(root, games, OpenResource);
+        Assert(copied == 3, "The first start after a legacy update must install the whole overlay");
+        foreach (var file in files)
+            Assert(File.ReadAllText(Portable(file)) == file && File.ReadAllText(Path.Combine(installed, file)) == file,
+                   $"Both locations must contain the exact bundled {file}");
+        var (copiedAgain, _) = LauncherUpdater.SyncBundledRuntimeIfOutdated(root, games,
+            _ => throw new InvalidOperationException("Complete portable overlay must take precedence"));
+        Assert(copiedAgain == 0, "The next start must be a no-op");
+    });
+
     Check("LauncherUpdater compares SemVer, parses GitHub release JSON/SHA256SUMS, blocks Zip-Slip, merges hints, and preserves user data", () =>
     {
         Assert(LauncherUpdater.CompareVersions("v0.2.0", "0.1.0") > 0, "0.2.0 > 0.1.0");
@@ -708,6 +897,20 @@ try
         string fakeHash = new string('a', 64);
         Assert(LauncherUpdater.ParseExpectedSha256($"{fakeHash}  XC2Recomp-v0.2.0-win-x64.zip\n", "XC2Recomp-v0.2.0-win-x64.zip") == fakeHash,
             "SHA256SUMS parser extracts matching hash");
+        Assert(LauncherUpdater.ParseExpectedSha256($"{fakeHash}  other.zip\n", chk.AssetName) == null,
+            "SHA256SUMS must identify this zip");
+        Assert(LauncherUpdater.ParseExpectedSha256(fakeHash, chk.AssetName) == null &&
+               LauncherUpdater.ParseExpectedSha256(fakeHash, chk.AssetName, allowBareHash: true) == fakeHash,
+            "Bare SHA-256 is only valid for a checksum asset selected for this zip");
+
+        bool checksumRequired = false;
+        try
+        {
+            LauncherUpdater.DownloadAndApplyAsync(chk with { ChecksumsUrl = null }, tempRoot, tempRoot, null, null,
+                CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (InvalidDataException) { checksumRequired = true; }
+        Assert(checksumRequired, "Updating without a checksum manifest must fail before downloading the zip");
 
         // Zip-Slip guard test
         var badZip = Path.Combine(tempRoot, "zipslip.zip");
@@ -794,7 +997,730 @@ try
         // Second call must be a 0-write no-op
         var (syncN2, syncH2) = LauncherUpdater.SyncBundledRuntimeIfOutdated(fakeRoot, fakeGames);
         Assert(syncN2 == 0 && syncH2 == 0, $"Second SyncBundledRuntimeIfOutdated must be 0-write no-op, got {syncN2}");
+
+        // A directory at a late target fails after earlier files have already been replaced.
+        string lateTarget = Path.Combine(fakeData, "pc_ui", "presence.dll");
+        Directory.CreateDirectory(lateTarget);
+        var newPack = Path.Combine(staged, "runtime", "localization", "pt-br-jp", "romfs");
+        Directory.CreateDirectory(newPack);
+        File.WriteAllText(Path.Combine(newPack, "bf2.arh"), "NEW_JP_PACK");
+        File.WriteAllText(Path.Combine(staged, "runtime", "pc_ui", "presence.dll"), "NEW_PRESENCE");
+        File.WriteAllText(Path.Combine(staged, "runtime", "xenoblade2.exe"), "NEXT_EXE");
+        File.WriteAllText(Path.Combine(staged, "runtime", "xenoblade2.hints"), "new_local_release_hint\n");
+        bool failedLate = false;
+        try
+        {
+            LauncherUpdater.ApplyStagedDirectory(staged, fakeRoot, fakeGames,
+                Path.Combine(fakeRoot, "Xenoblade2Launcher.exe"), "v0.3.0");
+        }
+        catch (IOException) { failedLate = true; }
+        Assert(failedLate, "A conflicting late destination must fail the update");
+        Assert(File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.exe")) == "NEW_SNX_EXE_V020" &&
+               File.ReadAllText(Path.Combine(fakeRuntime, "xenoblade2.exe")) == "NEW_SNX_EXE_V020" &&
+               !File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.hints")).Contains("new_local_release_hint") &&
+               !File.Exists(Path.Combine(fakeRuntime, "pc_ui", "presence.dll")) && Directory.Exists(lateTarget) &&
+               !Directory.Exists(Path.Combine(fakeRuntime, "localization", "pt-br-jp")) &&
+               !Directory.Exists(Path.Combine(fakeData, "localization", "pt-br-jp")) &&
+               !File.Exists(Path.Combine(fakeRoot, ".xc2-update.json")), "Failure rolls back old and newly added files across both directories");
     });
+
+    Check("LauncherUpdater recovers a replacement interrupted between two renames", () =>
+    {
+        var root = Path.Combine(tempRoot, "upd_recover");
+        Directory.CreateDirectory(root);
+        var exe = Path.Combine(root, "Xenoblade2Launcher.exe");
+        var existing = Path.Combine(root, "existing.txt");
+        var added = Path.Combine(root, "added.txt");
+        var id = Guid.NewGuid().ToString("N");
+        var journal = Path.Combine(root, ".xc2-update.json");
+        File.WriteAllText(exe + ".old", "old launcher");
+        File.WriteAllText(exe + $".xc2-{id}.new", "new launcher");
+        File.WriteAllText(existing + $".xc2-{id}.bak", "old existing");
+        File.WriteAllText(existing, "new existing");
+        File.WriteAllText(added, "new file");
+        File.WriteAllText(journal, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Id = id, Phase = "applying", Files = new[]
+            {
+                new { Destination = existing, HadOriginal = true, Launcher = false },
+                new { Destination = added, HadOriginal = false, Launcher = false },
+                new { Destination = exe, HadOriginal = true, Launcher = true },
+            }
+        }));
+        LauncherUpdater.RecoverInterruptedUpdate(root);
+        Assert(File.ReadAllText(exe) == "old launcher" && File.ReadAllText(existing) == "old existing" &&
+               !File.Exists(added) && !File.Exists(journal), "Interrupted replacements are recovered on the next startup");
+    });
+
+    Check("ArhOverlayBuilder & ModManager convert Unburger SW2 & LayeredFS BDATs preserving original_menu", () =>
+    {
+        static byte[] BuildSyntheticArh1((string Path, ulong Off, uint Size)[] items)
+        {
+            var strMs = new MemoryStream();
+            strMs.WriteByte(0); // ensure every string offset >= 1 so -strOff < 0
+            var nodeNxt = new List<int> { 0 };
+            var nodePar = new List<int> { -1 };
+            var used = new HashSet<int> { 0 };
+
+            void BuildTrie(int nodeIdx, List<(int Fid, byte[] Rem)> group)
+            {
+                if (group.Count == 1)
+                {
+                    int strOff = (int)strMs.Length;
+                    strMs.Write(group[0].Rem, 0, group[0].Rem.Length);
+                    strMs.WriteByte(0);
+                    Span<byte> fidBuf = stackalloc byte[4];
+                    BinaryPrimitives.WriteInt32LittleEndian(fidBuf, group[0].Fid);
+                    strMs.Write(fidBuf);
+                    nodeNxt[nodeIdx] = -strOff;
+                    return;
+                }
+
+                var buckets = new SortedDictionary<byte, List<(int Fid, byte[] Rem)>>();
+                foreach (var item in group)
+                {
+                    byte b = item.Rem[0];
+                    if (!buckets.TryGetValue(b, out var list)) buckets[b] = list = new();
+                    list.Add((item.Fid, item.Rem[1..]));
+                }
+
+                int nxt = 1;
+                while (buckets.Keys.Any(b => used.Contains(nxt ^ b))) nxt++;
+                nodeNxt[nodeIdx] = nxt;
+
+                var children = new List<(int ChildIdx, List<(int Fid, byte[] Rem)> Sub)>();
+                foreach (var kv in buckets)
+                {
+                    int child = nxt ^ kv.Key;
+                    while (nodeNxt.Count <= child) { nodeNxt.Add(-1); nodePar.Add(-1); }
+                    used.Add(child);
+                    nodePar[child] = nodeIdx;
+                    children.Add((child, kv.Value));
+                }
+
+                foreach (var (childIdx, sub) in children)
+                    BuildTrie(childIdx, sub);
+            }
+
+            var initial = items.Select((x, idx) => (idx, Encoding.ASCII.GetBytes(x.Path))).ToList();
+            BuildTrie(0, initial);
+
+            while (strMs.Length % 4 != 0) strMs.WriteByte(0);
+            byte[] strBytes = strMs.ToArray();
+            byte[] nodeBytes = new byte[nodeNxt.Count * 8];
+            for (int i = 0; i < nodeNxt.Count; i++)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(nodeBytes.AsSpan(i * 8, 4), nodeNxt[i]);
+                BinaryPrimitives.WriteInt32LittleEndian(nodeBytes.AsSpan(i * 8 + 4, 4), nodePar[i]);
+            }
+
+            const uint keyVal = 0x13572468u;
+            uint keyRaw = keyVal ^ 0xF3F35353u;
+            Span<byte> key = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(key, keyVal);
+            byte[] encStr = (byte[])strBytes.Clone();
+            byte[] encNodes = (byte[])nodeBytes.Clone();
+            for (int i = 0; i < (encStr.Length / 4) * 4; i++) encStr[i] ^= key[i & 3];
+            for (int i = 0; i < (encNodes.Length / 4) * 4; i++) encNodes[i] ^= key[i & 3];
+
+            int strOff = 40;
+            int nodeOff = strOff + encStr.Length;
+            int ftOff = nodeOff + encNodes.Length;
+            int total = ftOff + items.Length * 24;
+            var raw = new byte[total];
+            Encoding.ASCII.GetBytes("arh1", raw.AsSpan(0, 4));
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(4, 4), 4);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(8, 4), (uint)nodeNxt.Count);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(12, 4), (uint)strOff);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(16, 4), (uint)encStr.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(20, 4), (uint)nodeOff);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(24, 4), (uint)encNodes.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(28, 4), (uint)ftOff);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(32, 4), (uint)items.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(36, 4), keyRaw);
+            Buffer.BlockCopy(encStr, 0, raw, strOff, encStr.Length);
+            Buffer.BlockCopy(encNodes, 0, raw, nodeOff, encNodes.Length);
+            for (int i = 0; i < items.Length; i++)
+            {
+                int mOff = ftOff + i * 24;
+                BinaryPrimitives.WriteUInt64LittleEndian(raw.AsSpan(mOff, 8), items[i].Off);
+                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(mOff + 8, 4), items[i].Size);
+                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(mOff + 20, 4), (uint)i);
+            }
+            return raw;
+        }
+
+        var simRoot = Path.Combine(tempRoot, "unburger_sim");
+        var dataDir = Path.Combine(simRoot, "xenoblade2_data");
+        var romfsDir = Path.Combine(dataDir, "romfs");
+        var omRomfs = Path.Combine(dataDir, "pc_ui", "original_menu", "romfs");
+        Directory.CreateDirectory(romfsDir);
+        Directory.CreateDirectory(omRomfs);
+
+        byte[] baseArd = new byte[4096];
+        Random.Shared.NextBytes(baseArd);
+        string baseArdPath = Path.Combine(romfsDir, "bf2.ard");
+        File.WriteAllBytes(baseArdPath, baseArd);
+        string baseArdSha = GameInstall.QuickSha256(baseArdPath);
+
+        (string Path, ulong Off, uint Size)[] entries =
+        [
+            ("/bdat/common.bdat", 0UL, 128u),
+            ("/bdat/gb/common_ms.bdat", 128UL, 64u),
+            ("/bdat/jp/bf01110100_ms.bdat", 256UL, 64u),
+            ("/bdat/jp/common_ms.bdat", 384UL, 64u),
+            ("/menu/image/mnu080_submenu_icon.wilay", 512UL, 64u),
+            ("/menu/object/mnu080_option.uio", 640UL, 64u),
+        ];
+        byte[] baseArh = BuildSyntheticArh1(entries);
+        string baseArhPath = Path.Combine(romfsDir, "bf2.arh");
+        File.WriteAllBytes(baseArhPath, baseArh);
+        string baseArhSha = GameInstall.QuickSha256(baseArhPath);
+
+        // Compatible original_menu overlay prefix (patches common.bdat, icon, option uio)
+        byte[] origMenuPayloadA = Encoding.ASCII.GetBytes("ORIG_COMMON_BDAT_301");
+        byte[] origMenuPayloadB = Encoding.ASCII.GetBytes("ORIG_SUBMENU_ICON");
+        byte[] origMenuPayloadC = Encoding.ASCII.GetBytes("ORIG_OPTION_UIO_LAY_pc");
+        byte[] omAppend = new byte[4096];
+        Buffer.BlockCopy(origMenuPayloadA, 0, omAppend, 0, origMenuPayloadA.Length);
+        Buffer.BlockCopy(origMenuPayloadB, 0, omAppend, 64, origMenuPayloadB.Length);
+        Buffer.BlockCopy(origMenuPayloadC, 0, omAppend, 128, origMenuPayloadC.Length);
+
+        var omIdx = new Arh1Index(baseArh);
+        byte[] omArh = omIdx.CloneRawBytes();
+        omIdx.UpdateRawEntry(omArh, 0, 4096UL, (uint)origMenuPayloadA.Length, 0u, 0u);
+        omIdx.UpdateRawEntry(omArh, 4, 4096UL + 64UL, (uint)origMenuPayloadB.Length, 0u, 0u);
+        omIdx.UpdateRawEntry(omArh, 5, 4096UL + 128UL, (uint)origMenuPayloadC.Length, 0u, 0u);
+        File.WriteAllBytes(Path.Combine(omRomfs, "bf2.arh"), omArh);
+        File.WriteAllBytes(Path.Combine(omRomfs, "bf2.ard.append"), omAppend);
+        File.WriteAllText(Path.Combine(dataDir, "pc_ui", "original_menu", "base_archive.txt"), $"4096 {baseArhSha}\n");
+
+        File.WriteAllText(Path.Combine(simRoot, "xenoblade2.exe"), "DUMMY_EXE");
+        File.WriteAllText(Path.Combine(simRoot, "xenoblade2_code.dll"), "DUMMY_DLL");
+        File.WriteAllText(Path.Combine(simRoot, "xenoblade2.ini"), "[Display]\r\nresource_pack=\r\nlanguage=1\r\n");
+
+        var install = GameInstall.Inspect(simRoot, tempRoot);
+        var mods = new ModManager(install);
+
+        // Create synthetic Unburger Switch 2 zip
+        string sw2Zip = Path.Combine(tempRoot, "Xenoblade-2-Unburger-Switch2-0-9-3.zip");
+        byte[] ubCommon = Encoding.ASCII.GetBytes("UNBURGER_COMMON_MS_BDAT_DATA");
+        byte[] ubCutscene = Encoding.ASCII.GetBytes("UNBURGER_BF01110100_DATA");
+        using (var za = ZipFile.Open(sw2Zip, ZipArchiveMode.Create))
+        {
+            using (var s = za.CreateEntry("Xenoblade 2 Unburger SW2/romfs/ub/common_ms.bdat").Open()) s.Write(ubCommon);
+            using (var s = za.CreateEntry("Xenoblade 2 Unburger SW2/romfs/ub/bf01110100_ms.bdat").Open()) s.Write(ubCutscene);
+            using (var s = za.CreateEntry("Xenoblade 2 Unburger SW2/exefs/8BEF68ED1EEBC24BF7278040E63B83F6E417E2E2.ips").Open())
+                s.Write(Encoding.ASCII.GetBytes("PATCHEOF"));
+        }
+
+        var installed = mods.InstallDroppedPack(sw2Zip);
+        Assert(installed.Id == "en-unburger", $"Expected en-unburger, got {installed.Id}");
+        Assert(installed.LanguageId == 0 && installed.JpNames && installed.PreservesPcMenu,
+            "Unburger pack metadata should set language=0, jp_names=true, preserves_pc_menu=true");
+        Assert(!Directory.Exists(Path.Combine(installed.FolderPath, "romfs", "ub")),
+            "Loose ub/ folder must not be extracted; zero-copy ARH overlay should be built instead");
+
+        string genArhPath = Path.Combine(installed.FolderPath, "romfs", "bf2.arh");
+        string genAppendPath = Path.Combine(installed.FolderPath, "romfs", "bf2.ard.append");
+        var genIdx = new Arh1Index(genArhPath);
+        byte[] genAppend = File.ReadAllBytes(genAppendPath);
+
+        var eCms = genIdx.Lookup("/bdat/jp/common_ms.bdat");
+        var eCut = genIdx.Lookup("/bdat/jp/bf01110100_ms.bdat");
+        var eOpt = genIdx.Lookup("/menu/object/mnu080_option.uio");
+        Assert(eCms != null && eCut != null && eOpt != null, "Patched & original_menu entries exist in generated ARH");
+        Assert(genAppend.AsSpan((int)(eCms!.Offset - 4096UL), (int)eCms.Size).SequenceEqual(ubCommon),
+            "common_ms.bdat payload matches in bf2.ard.append");
+        Assert(genAppend.AsSpan((int)(eCut!.Offset - 4096UL), (int)eCut.Size).SequenceEqual(ubCutscene),
+            "bf01110100_ms.bdat payload matches in bf2.ard.append");
+        Assert(genAppend.AsSpan((int)(eOpt!.Offset - 4096UL), (int)eOpt.Size).SequenceEqual(origMenuPayloadC),
+            "original_menu PC options UI payload preserved in append");
+        Assert(GameInstall.QuickSha256(baseArdPath) == baseArdSha && GameInstall.QuickSha256(baseArhPath) == baseArhSha,
+            "Base bf2.ard and bf2.arh must remain byte-for-byte untouched");
+
+        mods.SetActiveResourcePack("en-unburger");
+        var iniAfterUnburger = IniSettings.Load(install.IniPath);
+        Assert(iniAfterUnburger.Get("Display", "resource_pack") == "en-unburger" &&
+               iniAfterUnburger.Get("Display", "language") == "0",
+            "Activating en-unburger must set language=0");
+        Assert(mods.IsJpNamesPack("en-unburger"), "IsJpNamesPack must be true for en-unburger");
+
+        mods.SetActiveResourcePack("");
+        Assert(IniSettings.Load(install.IniPath).Get("Display", "language") == "1",
+            "Restoring original pack must set language=1");
+
+        // Generic LayeredFS BDAT mod conversion (bdat/gb/common_ms.bdat -> language=1)
+        string gbZip = Path.Combine(tempRoot, "Custom_GB_Fix.zip");
+        byte[] gbPayload = Encoding.ASCII.GetBytes("CUSTOM_GB_COMMON_MS");
+        using (var za = ZipFile.Open(gbZip, ZipArchiveMode.Create))
+        {
+            using var s = za.CreateEntry("romfs/bdat/gb/common_ms.bdat").Open();
+            s.Write(gbPayload);
+        }
+        var gbInstalled = mods.InstallDroppedPack(gbZip);
+        Assert(gbInstalled.Id == "Custom_GB_Fix" && gbInstalled.LanguageId == 1 && !gbInstalled.JpNames && gbInstalled.PreservesPcMenu,
+            "Generic GB BDAT mod must convert cleanly with language=1");
+
+        // Reject Switch 1 Unburger zip cleanly
+        string sw1Zip = Path.Combine(tempRoot, "Xenoblade-2-Unburger-Switch1-0-9-3.zip");
+        using (var za = ZipFile.Open(sw1Zip, ZipArchiveMode.Create))
+        {
+            using var s = za.CreateEntry("Xenoblade 2 Unburger/romfs/bdat/jp/common_ms.bdat").Open();
+            s.Write(ubCommon);
+        }
+        bool rejectedSw1 = false;
+        try { mods.InstallDroppedPack(sw1Zip); }
+        catch (InvalidDataException) { rejectedSw1 = true; }
+        Assert(rejectedSw1, "Switch 1 Unburger package must be rejected with clear error");
+
+        // Reject Zip-Slip entry cleanly
+        string evilZip = Path.Combine(tempRoot, "evil_zipslip.zip");
+        using (var za = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+        {
+            using var s = za.CreateEntry("../evil.bdat").Open();
+            s.WriteByte(1);
+        }
+        bool rejectedSlip = false;
+        try { mods.InstallDroppedPack(evilZip); }
+        catch (InvalidDataException) { rejectedSlip = true; }
+        Assert(rejectedSlip, "Zip-Slip traversal must be rejected");
+
+        // Mock GitHub Releases API download for UnburgerDownloader (socket-free HttpMessageHandler stub)
+        {
+            const string latestUrl = "https://example.invalid/releases/latest";
+            const string sw2DlUrl = "https://example.invalid/download/Xenoblade-2-Unburger-Switch2-0-9-3.zip";
+            byte[] zipBytes = File.ReadAllBytes(sw2Zip);
+            string releaseJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                tag_name = "v0.9.3",
+                html_url = "https://github.com/rsc-pl/Xenoblade-2-Unburger/releases/tag/v0.9.3",
+                assets = new[]
+                {
+                    new { name = "Xenoblade-2-Unburger-Switch1-0-9-3.zip", size = 100L, browser_download_url = "https://example.invalid/sw1.zip" },
+                    new { name = "Xenoblade-2-Unburger-Switch2-0-9-3.zip", size = (long)zipBytes.Length, browser_download_url = sw2DlUrl }
+                }
+            });
+
+            using var mockHandler = new StubHttpMessageHandler(req =>
+            {
+                if (req.RequestUri?.ToString() == latestUrl)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(releaseJson, Encoding.UTF8, "application/json") };
+                if (req.RequestUri?.ToString() == sw2DlUrl)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            var dlRes = UnburgerDownloader.DownloadAndInstallLatestAsync(
+                install, null, CancellationToken.None, apiUrlOverride: latestUrl, httpHandlerOverride: mockHandler).GetAwaiter().GetResult();
+
+            Assert(dlRes.Success && dlRes.Version == "v0.9.3" && dlRes.PackId == "en-unburger" && dlRes.ReplacedFiles == 2,
+                "UnburgerDownloader must select Switch2 zip, download, and build overlay");
+            var postMods = mods.Inspect();
+            var ubPack = postMods.InstalledPacks.FirstOrDefault(p => p.Id == "en-unburger");
+            Assert(ubPack != null && ubPack.Version == "v0.9.3" && ubPack.PreservesPcMenu,
+                "ModManager.Inspect must report version v0.9.3 from manifest.json");
+        }
+    });
+    var fixture=Directory.CreateDirectory(Path.Combine(tempRoot,"Trilogia em teste")).FullName;
+    var third=Path.Combine(fixture,"XC3-PC","lab60");
+    var tri=new Trilogy(fixture,fixture);
+    var cfgPath=Path.Combine(third,"xenoblade3.ini");
+    void Put(string name,string data="test")
+    {
+        var dst=Path.Combine(third,name);
+        Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+        File.WriteAllText(dst,data);
+    }
+    void Reject<T>(Action action) where T:Exception
+    {
+        try { action(); }
+        catch(T) { return; }
+        throw new Exception("Expected "+typeof(T).Name);
+    }
+    Check("DE binding and launch preferences stay independent",()=>
+    {
+        Assert(!tri.Inspect("de").Installed,"absent");
+        Reject<InvalidOperationException>(()=>tri.StartInfo("de"));
+        Reject<InvalidOperationException>(()=>tri.Locate("de",Environment.ProcessPath!));
+        var exe=Path.Combine(fixture,"Bionis-test.exe");
+        File.WriteAllText(exe,"stub");
+        tri.Locate("de",exe);
+        tri.Minimize("de",false);
+        var reopened=new Trilogy(fixture,fixture);
+        var plan=reopened.StartInfo("de");
+        Assert(plan.FileName==exe && plan.WorkingDirectory==fixture && !plan.UseShellExecute,"direct launch");
+        Assert(!reopened.Inspect("de").Minimize && reopened.Inspect("xc3").Minimize,"independent");
+        File.Delete(exe);
+        Assert(!tri.Inspect("de").Installed,"stale");
+    });
+    Check("Incomplete XC3 roots do not enable Play",()=>
+    {
+        Put(@"runtime\xenoblade3.exe");
+        Assert(!tri.Inspect("xc3").Installed,"incomplete");
+        Reject<InvalidOperationException>(()=>tri.Locate("xc3",third));
+        Reject<InvalidOperationException>(()=>tri.StartInfo("xc3"));
+        Reject<InvalidOperationException>(()=>tri.StartInfo("xc2"));
+        Reject<InvalidOperationException>(()=>tri.Locate("de",Path.Combine(third,"runtime","xenoblade3.exe")));
+    });
+    string ini="[display]\r\nwindow_mode = windowed\r\nfullscreen=0\r\nfps_limit=60 ; keep\r\nvi_refresh=60\r\nvsync=1\r\nlow_latency=2\r\nshow_fps=1\r\nother=keep\r\n";
+    Check("MAE launch plan keeps the manual quality preset",()=>
+    {
+        foreach(var name in new[]{"xenoblade3_code.dll","xenoblade3.abi",@"xenoblade3_data\exefs\main",
+            @"xenoblade3_data\addons\010074f013263009.romfs"}) // no save: someone who never opened the game has it all the same
+            Put(name);
+        Put("xenoblade3.ini",ini);
+        tri.Locate("xc3",fixture);
+        var plan=tri.StartInfo("xc3");
+        Assert(plan.WorkingDirectory==Path.Combine(third,"runtime") && !plan.UseShellExecute,"cwd");
+        Assert(plan.ArgumentList.SequenceEqual(new[]{"--game="+Path.Combine(third,"xenoblade3"),
+            "--resolution=1.6667","--upscale=dlss_quality","--dlss_preset=m","--tonemap=native","--bloom_mode=native",
+            "--shadows=1","--shadow_soften=0","--contact_shadows=0",
+            "--env_shading=0","--gtao=0","--water_caustics=0","--ssgi=0","--ssr=0","--discord_presence=0"}),"argv");
+        Assert(plan.Environment["SNX_XC3_MAE"]=="1" && plan.Environment["SNX_OVERLAY"]=="0" &&
+            plan.Environment["SNX_XC3_MAE_PACE"]=="2" && plan.Environment["SNX_XC3_GPU_CB"]=="live" &&
+            !plan.Environment.ContainsKey("SNX_FRAME_TIMES"),"env");
+        foreach (var fixtureKey in new[]{"MAE21_TEST_EXE","MAE22_TEST_EXE","MAE053_TEST_EXE","MAE061_TEST_EXE","MAE062_TEST_EXE","MAE063_TEST_EXE","MAE065_TEST_EXE","MAE066_TEST_EXE","MAE067_TEST_EXE","MAE068_TEST_EXE","MAE069_TEST_EXE","MAE070_TEST_EXE","MAE071_TEST_EXE","MAE072_TEST_EXE","MAE073_TEST_EXE","MAE074_TEST_EXE","MAE075_TEST_EXE","MAE076_TEST_EXE","MAE077_TEST_EXE","MAE078_TEST_EXE","MAE079_TEST_EXE","MAE080_TEST_EXE","MAE082_TEST_EXE","MAE088_TEST_EXE","MAEANY_TEST_EXE"})
+        if (Environment.GetEnvironmentVariable(fixtureKey) is {Length: >0} candidate)
+        {
+            string path=Path.Combine(third,"runtime","xenoblade3.exe");
+            var original=File.ReadAllBytes(path);
+            try
+            {
+                File.Copy(candidate,path,true);
+                var updated=tri.StartInfo("xc3");
+                var env=updated.Environment;
+                bool own=fixtureKey is "MAE070_TEST_EXE" or "MAE071_TEST_EXE" or "MAE072_TEST_EXE" or "MAE073_TEST_EXE" or "MAE074_TEST_EXE" or "MAE075_TEST_EXE" or "MAE076_TEST_EXE" or "MAE077_TEST_EXE" or "MAE078_TEST_EXE" or "MAE079_TEST_EXE" or "MAE080_TEST_EXE" or "MAE082_TEST_EXE" or "MAE088_TEST_EXE" or "MAEANY_TEST_EXE", rays=fixtureKey is "MAE071_TEST_EXE" or "MAE072_TEST_EXE" or "MAE073_TEST_EXE" or "MAE074_TEST_EXE" or "MAE075_TEST_EXE" or "MAE076_TEST_EXE" or "MAE077_TEST_EXE" or "MAE078_TEST_EXE" or "MAE079_TEST_EXE" or "MAE080_TEST_EXE" or "MAE082_TEST_EXE" or "MAE088_TEST_EXE" or "MAEANY_TEST_EXE", sky=fixtureKey is "MAE072_TEST_EXE" or "MAE073_TEST_EXE" or "MAE074_TEST_EXE" or "MAE075_TEST_EXE" or "MAE076_TEST_EXE" or "MAE077_TEST_EXE" or "MAE078_TEST_EXE" or "MAE079_TEST_EXE" or "MAE080_TEST_EXE" or "MAE082_TEST_EXE" or "MAE088_TEST_EXE" or "MAEANY_TEST_EXE";
+                string[] sun(string v)=>sky?["--sun_shafts="+v,"--cloud_quality="+v]:rays?["--sun_shafts="+v]:[];
+                var lit=plan.ArgumentList.Select(x=>!own?x:x=="--gtao=0"?"--gtao=2":x=="--contact_shadows=0"?"--contact_shadows=2":x).Concat(sun("1"));
+                if(own)
+                {
+                    var was=tri.Inspect("xc3").Video!;
+                    tri.Apply(was with {Graphics=new(){["contact_light"]="original",["sun_rays"]="original",["clouds"]="original"}});
+                    Assert(tri.StartInfo("xc3").ArgumentList.SequenceEqual(plan.ArgumentList.Concat(sun("0"))),"original light");
+                    tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["contact_light"]="natural",["sun_rays"]="natural",["clouds"]="detailed"}});
+                }
+                Assert(updated.ArgumentList.SequenceEqual(lit) &&
+                    env["SNX_XC3_GPU_CB"]=="ahead" && env["SNX_XC3_MAE_PR"]=="1" &&
+                    env["SNX_MAE2"]=="observe" && env["SNX_MAE2_QUERY"]=="active" &&
+                    env["SNX_MAE2_LEARN"]=="1" && !env.ContainsKey("SNX_MAE2_EVENTS") &&
+                    !env.ContainsKey("SNX_MAE2_TRACE"),fixtureKey+" quality and environment");
+                Assert(!env.ContainsKey("SNX_XC3_FPS"),"launcher must honor the live INI");
+                Assert((env.TryGetValue("SNX_XC3_CULL",out var hidden)?hidden:"")==(fixtureKey is "MAE078_TEST_EXE" or "MAE079_TEST_EXE" or "MAE080_TEST_EXE" or "MAE082_TEST_EXE" or "MAE088_TEST_EXE" or "MAEANY_TEST_EXE"?"plants":""),fixtureKey+" hidden scenery default");
+                Assert(!env.ContainsKey("SNX_XC3_DRS"),fixtureKey+" dynamic size is for native DLAA");
+                Assert(!env.ContainsKey("SNX_XC3_MESH"),fixtureKey+" the game's own figures");
+                tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["hidden_scenery"]="skip"}});
+                Assert(tri.StartInfo("xc3").Environment.ContainsKey("SNX_XC3_CULL")==(fixtureKey is "MAE076_TEST_EXE" or "MAE077_TEST_EXE" or "MAE078_TEST_EXE" or "MAE079_TEST_EXE" or "MAE080_TEST_EXE" or "MAE082_TEST_EXE" or "MAE088_TEST_EXE" or "MAEANY_TEST_EXE"),fixtureKey+" hidden objects switch");
+                Assert(tri.StartInfo("xc3").ArgumentList.SequenceEqual(updated.ArgumentList),fixtureKey+" the switch is no argument");
+                tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["hidden_scenery"]="plants"}});
+                env.TryGetValue("SNX_VK_NATIVE_SIZES", out var nativeSizes);
+                Assert(!env.ContainsKey("SNX_XC3_LEAF_RESOLVE"),fixtureKey+" no foliage resolve on DLSS Quality");
+                var expectedSizes = fixtureKey is "MAE053_TEST_EXE" or "MAE061_TEST_EXE" or "MAE062_TEST_EXE" or "MAE063_TEST_EXE" or "MAE065_TEST_EXE" or "MAE066_TEST_EXE" or "MAE067_TEST_EXE" or "MAE068_TEST_EXE" or "MAE069_TEST_EXE" or "MAE070_TEST_EXE" or "MAE071_TEST_EXE"
+                    or "MAE072_TEST_EXE" or "MAE073_TEST_EXE" or "MAE074_TEST_EXE" or "MAE075_TEST_EXE" or "MAE076_TEST_EXE" or "MAE077_TEST_EXE" or "MAE078_TEST_EXE" or "MAE079_TEST_EXE" or "MAE080_TEST_EXE" or "MAE082_TEST_EXE" or "MAE088_TEST_EXE" or "MAEANY_TEST_EXE" ? "3840x2160,3072x1728,4x4"
+                    : Environment.GetEnvironmentVariable("SNX_VK_NATIVE_SIZES");
+                Assert(nativeSizes == expectedSizes, fixtureKey+" native targets including focus grid");
+            }
+            finally { File.WriteAllBytes(path,original); }
+        }
+        Assert(!File.Exists(Path.Combine(third,"manual.lock")),"no side effect");
+    });
+    Check("Guide of XC3: ready pictures are valid settings, the recommended one first",()=>
+    {
+        HardwareInfo card(string name,bool rtx,double gb,int w,int h,int hz)=>new(name,rtx?"NVIDIA":"AMD",rtx,gb,w,h,hz,32,100,100,"F:",true);
+        foreach(var (hw,best) in new[]{(card("NVIDIA GeForce RTX 5070",true,12,2560,1440,144),"1440n"),(card("NVIDIA GeForce RTX 4090",true,24,3840,2160,120),"4k"),
+            (card("NVIDIA GeForce GTX 1060",false,6,1920,1080,60),"1080q"),(card("AMD Radeon RX 6600",false,8,1920,1080,60),"1080n"),(card("Placa nova",false,8,1920,1080,60),"1080n")})
+        {
+            var all=ThreePresets.For(hw,true,true);
+            Assert(ThreePresets.For(hw,true,false).All(p=>p.Graphics["scene_distance"]=="original"),"no farther scenery without its files");
+            Assert(all[0].Id==best && all[0].Recommended && all.Count(p=>p.Recommended)==1 && all[^1].Id=="original" && all.Select(p=>p.Title).Distinct().Count()==all.Length,hw.GpuName+" "+all[0].Id);
+            foreach(var p in all)
+            {
+                var kept=CollectionGraphics.LaunchValues(p.Graphics);
+                Assert(p.Graphics.All(x=>kept[x.Key]==x.Value),p.Id+" has a value the settings refuse");
+                Assert(p.Fps is "60" or "120" or "game",p.Id);
+                Assert(!hw.IsNvidiaRtx==p.Graphics["upscale"].StartsWith("fsr3"),p.Id+" upscaler of the card");
+            }
+        }
+    });
+    Check("Guide of XC3: importing saves keeps the old ones and takes only saves",()=>
+    {
+        string game=Path.Combine(fixture,"g3"),home=Path.Combine(game,"xenoblade3_data","save","user"),from=Path.Combine(fixture,"emu"),inner=Path.Combine(from,"a","b");
+        Directory.CreateDirectory(home);Directory.CreateDirectory(inner);
+        File.WriteAllText(Path.Combine(home,"bf3game01.sav"),"old");
+        foreach(var (n,t) in new[]{("bf3game00a.sav","new"),("bf3game00a.tmb","t"),("bf3system00.sav","sys"),("bf3virus.exe","x"),("notes.txt","x")})File.WriteAllText(Path.Combine(inner,n),t);
+        Assert(ThreeSaves.Import(game,from)==1,"one slot");
+        Assert(string.Join(",",Directory.GetFiles(home).Select(Path.GetFileName).Order())=="bf3game00a.sav,bf3game00a.tmb,bf3system00.sav","only saves");
+        var kept=Directory.GetDirectories(Path.Combine(game,"xenoblade3_data","save"),"antes-*").Single();
+        Assert(File.ReadAllText(Path.Combine(kept,"bf3game01.sav"))=="old","old one kept");
+        Reject<InvalidOperationException>(()=>ThreeSaves.Import(game,home));
+        Reject<InvalidOperationException>(()=>ThreeSaves.Import(game,Directory.CreateDirectory(Path.Combine(fixture,"vazia")).FullName));
+        Assert(ThreeSaves.Count(game)==1,"nothing lost by a refusal");
+    });
+    Check("Guide of XC3: refuses other files, says what is missing, never lands on a full folder",()=>
+    {
+        var setup=new ThreeSetup(fixture,()=>"pt");
+        string bad=Path.Combine(fixture,"x.nup");File.WriteAllBytes(bad,new byte[4096]);
+        Reject<InvalidOperationException>(()=>setup.Check(bad));
+        Reject<InvalidOperationException>(()=>setup.Check(Path.Combine(fixture,"nada.nup")));
+        string full=Path.Combine(fixture,"cheia");Directory.CreateDirectory(full);File.WriteAllText(Path.Combine(full,"meu.txt"),"x");
+        setup.SetTarget(full);
+        Assert(setup.Target==Path.Combine(full,"Xenoblade Chronicles 3"),"a folder of its own");
+        Assert(setup.View() is {Phase:"pick",Reason:not null},"without the engine it says so");
+        Reject<InvalidOperationException>(()=>setup.RunAsync(()=>{}).GetAwaiter().GetResult());
+        // updated by an old launcher: the engine is there, the folder of Xenoblade 3 is not, and the launcher carries it
+        string old=Path.Combine(fixture,"antigo"),rt=Path.Combine(old,"runtime");Directory.CreateDirectory(rt);
+        foreach(var f in new[]{"xenoblade2.exe","libLLVM-23.dll","libzstd.dll"})File.WriteAllText(Path.Combine(rt,f),"x");
+        var after=new ThreeSetup(old,()=>"pt",n=>new MemoryStream(Encoding.UTF8.GetBytes(n)));
+        after.SetTarget(Path.Combine(old,"games","XC3"));
+        Assert(CpuCheck.Problem()!=null || after.View().Reason==null,"the engine is found after unpacking");
+        Assert(File.ReadAllText(Path.Combine(rt,"xc3","pc_ui","presence.dll"))=="pc_ui/presence.dll" && File.Exists(Path.Combine(rt,"xc3","xenoblade3.hints")) && File.Exists(Path.Combine(rt,"xc3","xc3-ptbr.bin")) && File.Exists(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin")),"support files in place");
+        File.Delete(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin"));new ThreeSetup(old,()=>"pt",n=>new MemoryStream(Encoding.UTF8.GetBytes(n))).Unpack();
+        Assert(File.Exists(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin")),"a folder that lacks one file gets it");
+    });
+    Check("XC3 MAE rate changes preserve every graphics setting",()=>
+    {
+        var plan=tri.StartInfo("xc3");
+        foreach (var fps in new[]{"30","90","120","game","60"})
+        {
+            var current=tri.Inspect("xc3").Video!;
+            tri.Apply(current with { Fps=fps });
+            string vi=fps is "90" or "120"?fps:"60";
+            string expected=ini.Replace("fps_limit=60","fps_limit="+fps).Replace("vi_refresh=60","vi_refresh="+vi);
+            Assert(File.ReadAllText(cfgPath)==expected,"only fps_limit and vi_refresh may change");
+            Assert(tri.Inspect("xc3").Video!.Fps==fps,"selected cap");
+            Assert(tri.StartInfo("xc3").ArgumentList.SequenceEqual(plan.ArgumentList),"quality arguments");
+        }
+    });
+    Check("XC3 Portuguese: what the copy has, the choice in the .ini and nothing else",()=>
+    {
+        Assert(tri.Inspect("xc3").Texts is {Length:0} && tri.Inspect("xc3").Text==null,"no files, no choice");
+        Reject<ArgumentException>(()=>tri.ChooseText("pt-br","1"));
+        string west=Path.Combine(third,"runtime","xc3-ptbr.bin"),east=Path.Combine(third,"runtime","xc3-ptbr-jp.bin");
+        try
+        {
+            File.WriteAllText(west,"w");
+            Assert(tri.Inspect("xc3").Texts!.SequenceEqual(["pt-br","off"]) && tri.Inspect("xc3").Text=="pt-br","western names only");
+            Reject<ArgumentException>(()=>tri.ChooseText("pt-br-jp","1"));
+            File.WriteAllText(east,"e");
+            tri.ChooseText("pt-br-jp","5");
+            Assert(File.ReadAllText(cfgPath)==ini.Replace("[display]\r\n","[display]\r\ntranslation=pt-br-jp\r\n"),"one line more");
+            Assert(tri.Inspect("xc3").Text=="pt-br-jp","read back");
+            tri.ChooseText("off","5");
+            Assert(File.ReadAllText(cfgPath)==ini.Replace("[display]\r\n","[display]\r\ntranslation=off\r\n"),"the same line again");
+            Reject<ArgumentException>(()=>tri.ChooseText("xx","1"));
+            string lang=ini.Replace("other=keep","language=1 ; keep\r\nother=keep");
+            File.WriteAllText(cfgPath,lang);
+            tri.ChooseText("off","5");Assert(File.ReadAllText(cfgPath).Contains("language=5 ; keep"),"back to the person's language");
+            tri.ChooseText("pt-br","5");Assert(File.ReadAllText(cfgPath).Contains("language=1 ; keep"),"Portuguese goes over English");
+        }
+        finally { File.Delete(west);File.Delete(east);File.WriteAllText(cfgPath,ini); }
+    });
+    Check("XC3 settings reject conflicts and preserve unrelated lines",()=>
+    {
+        var p=tri.Inspect("xc3").Video!;
+        Reject<ArgumentException>(()=>tri.Apply(p with {Fps="7"}));
+        Assert(File.ReadAllText(cfgPath)==ini,"rejection changed ini");
+        tri.Apply(p with {Window="borderless",Fps="120",Counter="0"});
+        var edited=File.ReadAllText(cfgPath);
+        Assert(File.ReadAllText(Path.Combine(fixture,"last-xc3.ini.bak"))==ini,"backup");
+        Assert(edited==ini.Replace("windowed","borderless").Replace("fullscreen=0","fullscreen=1")
+            .Replace("=60","=120").Replace("show_fps=1","show_fps=0"),"diff");
+        Reject<InvalidOperationException>(()=>tri.Apply(p));
+        Assert(File.ReadAllText(cfgPath)==edited,"conflict");
+    });
+    Check("XC3 previews ignore empty thumbnails and retain RGB order",()=>
+    {
+        string save=@"xenoblade3_data\save\user\bf3game";
+        foreach(var slot in new[]{"00a","03","unknown"})Put(save+slot+".sav");
+        var rgb=new byte[320*180*3];
+        File.WriteAllBytes(Path.Combine(third,save+"00a.tmb"),rgb);
+        Array.Fill<byte>(rgb,101);
+        rgb[0]=250;
+        File.WriteAllBytes(Path.Combine(third,save+"03.tmb"),rgb);
+        var list=CollectionSlots.Scan(third);
+        Assert(list.Length==2 && list.Single(x=>x.HasImage).Slot=="03","visibility");
+        Assert(CollectionSlots.Preview(third,"00a")==null && CollectionSlots.Preview(third,"../03")==null,"invalid");
+        var pic=CollectionSlots.Preview(third,"03")!.Value;
+        Assert(pic.Mime=="image/bmp" && pic.Data.Length==54+rgb.Length && pic.Data[56]==250 && pic.Data[54]==101,"bitmap");
+    });
+
+    Check("XC3 render distance has three presets, defaults to original and rejects invalid values",()=>
+    {
+        var info=tri.Inspect("xc3");
+        Assert(info.Controls!.Choices["scene_distance"].SequenceEqual(new[]{"original"}),"no farther scenery without its files");
+        Put(@"runtime\mae-distance-long.bin");Put(@"runtime\mae-distance-max.bin");
+        info=tri.Inspect("xc3");
+        Assert(info.Controls!.Choices["scene_distance"].SequenceEqual(new[]{"original","long","max"}),"distance choices");
+        Assert(info.Video!.Graphics!["scene_distance"]=="original","native default");
+        Assert(!tri.StartInfo("xc3").Environment.ContainsKey("SNX_XC3_DISTANCE"),"no inherited override");
+        var bad=new Dictionary<string,string>(info.Video.Graphics!){["scene_distance"]="unknown"};
+        bool rejected=false;
+        try{tri.Apply(info.Video with {Graphics=bad});}catch(ArgumentException){rejected=true;}
+        Assert(rejected,"invalid preset rejected");
+        // chosen once, and the file gone since: the game opens at its own distances
+        tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["scene_distance"]="long"}});
+        File.Delete(Path.Combine(third,"runtime","mae-distance-long.bin"));
+        Assert(!tri.StartInfo("xc3").Environment.ContainsKey("SNX_XC3_DISTANCE"),"missing file is no refusal");
+        Put(@"runtime\mae-distance-long.bin");
+        tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["scene_distance"]="original"}});
+    });
+    Check("MAE exposes effective values instead of masked INI values",()=>
+    {
+        Put(@"runtime\nvngx_dlss.dll");
+        Put(@"runtime\snx_dlss.dll");
+        Put("xenoblade3.ini",ini+"output_resolution=auto\r\n[Graphics]\r\nresolution=2.5\r\nupscale=dlss_native\r\ndlss_preset=k\r\nssgi=0\r\nssr=0\r\n"+
+            "tonemap=gt7\r\nbloom_mode=physical\r\nshadows=1\r\nshadow_soften=1\r\ncontact_shadows=1\r\nenv_shading=1\r\ngtao=1\r\nwater_caustics=1\r\nhdr=0\r\nhdr_peak_nits=600\r\nhdr_paper_white=203\r\nanisotropy=16\r\nupscale_sharpness=0.1\r\nupscale_mip_bias=auto\r\n");
+        var info=tri.Inspect("xc3");
+        var g=info.Video!.Graphics!;
+        Assert(g.Count==19 && !g.ContainsKey("figure_mesh") && !info.Controls!.Choices.ContainsKey("figure_mesh") && g["hidden_scenery"]=="plants" && g["dynamic_resolution"]=="auto" && g["clouds"]=="detailed" && g["sun_rays"]=="natural" && g["contact_light"]=="natural" && g["discord_presence"]=="0" && g["scene_distance"]=="original" && g["resolution"]=="1.6667" && g["upscale"]=="dlss_quality" && g["dlss_preset"]=="m","MAE defaults");
+        Assert(g["tonemap"]=="native" && g["bloom_mode"]=="native" && g["hdr_peak_nits"]=="600","effective");
+        foreach(var option in new[]{"shadows","shadow_soften","contact_shadows","env_shading","gtao","water_caustics","ssgi","ssr"})
+            Assert(!g.ContainsKey(option) && !info.Controls!.Choices.ContainsKey(option) && !info.Controls.Mae.ContainsKey(option),"retired "+option);
+        Assert(info.Controls!.Choices["upscale"].Contains("dlss_native") && !info.Controls.Choices["upscale"].Contains("xess_quality"),"runtime capability");
+        Assert(!info.Controls.Choices["upscale"].Contains("fsr4"),"no unsupported Ounce provider");
+    });
+    Check("XC3 internal resolution follows the provider and round trips as a safe launch argument",()=>
+    {
+        var saved=tri.Inspect("xc3");
+        var modes=saved.Controls!.Resolutions;
+        var old=File.ReadAllText(cfgPath);
+        var dlaa=modes["dlss_native"];
+        Assert(dlaa.Single(x=>x.Scale=="2.5") is {Width:2560,Height:1440,Standard:true},"QHD");
+        Assert(dlaa.Single(x=>x.Scale=="1.875") is {Width:1920,Height:1080},"FHD");
+        Assert(dlaa.Single(x=>x.Scale=="3.75") is {Width:3840,Height:2160},"UHD");
+        foreach(var (provider,entries) in modes)
+        {
+            var common=entries.Where(x=>x.Standard).ToArray();
+            Assert(common.Length>2 && common.DistinctBy(x=>x.Height).Count()==common.Length,provider);
+            Assert(entries.All(x=>float.Parse(x.Scale,System.Globalization.CultureInfo.InvariantCulture) is >0 and <=4),"engine limit");
+            Assert(common.Any(x=>x.Height==1080),provider);
+        }
+        foreach(var name in new[]{"dlss_balanced","fsr3_performance","dlss_native"})
+        {
+            var opt=modes[name].Single(x=>x.Height==1440 && x.Standard);
+            var prev=tri.Inspect("xc3").Video!;
+            tri.Apply(prev with {Graphics=new() {["upscale"]=name,["resolution"]=opt.Scale}});
+            var next=new Trilogy(fixture,fixture);
+            Assert(next.Inspect("xc3").Video!.Graphics!["resolution"]==opt.Scale,"persistence");
+            Assert(next.StartInfo("xc3").ArgumentList.Contains("--resolution="+opt.Scale),"argument");
+        }
+        var now=tri.Inspect("xc3").Video!;
+        Reject<ArgumentException>(()=>tri.Apply(now with {Graphics=new() {["resolution"]="2.71"}}));
+        tri.Apply(now with {Graphics=saved.Video!.Graphics});
+        Assert(File.ReadAllText(cfgPath)==old,"display and effects preserved");
+    });
+    Check("XC3 legacy lighting is ignored while DLAA, FPS and display survive",()=>
+    {
+        var prefsFile=Path.Combine(fixture,"collection.json");
+        var old=File.ReadAllBytes(prefsFile);
+        var iniBefore=File.ReadAllBytes(cfgPath);
+        try
+        {
+            var prefs=System.Text.Json.JsonSerializer.Deserialize<LibraryPrefs>(old,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+            var legacy=prefs with {Xc3Launch=new() {["upscale"]="dlss_native",["dlss_preset"]="k",["resolution"]="1.875",
+                ["ssgi"]="1",["ssr"]="1",["gtao"]="1",["shadows"]="0"}};
+            File.WriteAllBytes(prefsFile,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(legacy));
+            var before=File.ReadAllBytes(prefsFile);
+            var app=new Trilogy(fixture,fixture);
+            var args=app.StartInfo("xc3").ArgumentList;
+            Assert(args.Skip(1).SequenceEqual(new[]{"--resolution=1.875","--upscale=dlss_native","--dlss_preset=k",
+                "--tonemap=native","--bloom_mode=native","--shadows=1","--shadow_soften=0","--contact_shadows=0",
+            "--env_shading=0","--gtao=0","--water_caustics=0","--ssgi=0","--ssr=0","--discord_presence=0"}),"legacy argv");
+            var video=app.Inspect("xc3").Video!;
+            foreach(string key in new[]{"shadows","gtao","ssgi","ssr"})
+                Reject<ArgumentException>(()=>app.Apply(video with {Graphics=new(){[key]="1"}}));
+            Assert(File.ReadAllBytes(prefsFile).SequenceEqual(before)&&File.ReadAllBytes(cfgPath).SequenceEqual(iniBefore),"no migration writes");
+        }
+        finally { File.WriteAllBytes(prefsFile,old); }
+    });
+    Check("Marine Rich Presence survives reopen and respects opt-out, graphics reset and missing module",()=>
+    {
+        const string key="discord_presence";
+        var prefsFile=Path.Combine(fixture,"collection.json");
+        string ext=@"xenoblade3_data\pc_ui\presence.dll";
+        var previous=File.ReadAllBytes(prefsFile);
+        var iniBefore=File.ReadAllBytes(cfgPath);
+        try
+        {
+            var local=new Trilogy(fixture,fixture);
+            Assert(local.Inspect("xc3").Controls!.Choices[key].Length==0,"hidden if unavailable");
+            Put(ext,"marine");
+            var info=local.Inspect("xc3");
+            Assert(!info.Controls!.Mae.ContainsKey(key),"not a graphics preset");
+            var toggled=new Dictionary<string,string>(info.Video!.Graphics!) {[key]="1"};
+            local.Apply(info.Video with {Graphics=toggled});
+            var re=new Trilogy(fixture,fixture);
+            var enabled=re.Inspect("xc3");
+            Assert(enabled.Video!.Graphics![key]=="1","reopen");
+            re.Apply(enabled.Video with {Graphics=enabled.Controls!.Mae});
+            var plan=re.StartInfo("xc3");
+            Assert(plan.ArgumentList.Count(x=>x.StartsWith("--discord_presence="))==1 &&
+                   plan.ArgumentList.Contains("--discord_presence=1") &&
+                   plan.Environment["SNX_MARINE_TITLE"]=="xc3","launch");
+            File.Delete(Path.Combine(third,ext));
+            Assert(re.StartInfo("xc3").ArgumentList.Contains("--discord_presence=0"),"missing");
+            Put(ext,"marine");
+            var v=re.Inspect("xc3").Video!;
+            Reject<ArgumentException>(()=>re.Apply(v with {Graphics=new(){[key]="2"}}));
+            re.Apply(v with {Graphics=new(){[key]="0"}});
+            var off=re.StartInfo("xc3");
+            Assert(!off.Environment.ContainsKey("SNX_MARINE_TITLE") &&
+                   off.ArgumentList.Contains("--discord_presence=0"),"opt out");
+            Assert(File.ReadAllBytes(cfgPath).SequenceEqual(iniBefore),"preserve INI");
+        }
+        finally
+        {
+            File.Delete(Path.Combine(third,ext));
+            File.WriteAllBytes(prefsFile,previous);
+        }
+    });
+    Check("HDR, optional color and upscaling survive reopen, only touched fields written",()=>
+    {
+        var v=tri.Inspect("xc3").Video!;
+        var old=File.ReadAllText(cfgPath);
+        var changes=new Dictionary<string,string>(v.Graphics!)
+        {
+            ["resolution"]="2.5",["dlss_preset"]="k",["upscale"]="dlss_native",
+            ["hdr"]="1",["tonemap"]="agx",["output_resolution"]="2560x1440"
+        };
+        tri.Apply(v with {Graphics=changes});
+        var re=new Trilogy(fixture,fixture);
+        var v2=re.Inspect("xc3").Video!;
+        Assert(changes.All(k=>v2.Graphics![k.Key]==k.Value),"reopen");
+        Assert(re.StartInfo("xc3").ArgumentList.Skip(1).SequenceEqual(new[]{"--resolution=2.5","--upscale=dlss_native",
+            "--dlss_preset=k","--tonemap=agx","--bloom_mode=native",
+            "--shadows=1","--shadow_soften=0","--contact_shadows=0",
+            "--env_shading=0","--gtao=0","--water_caustics=0","--ssgi=0","--ssr=0","--discord_presence=0"}),"launch command");
+        Assert(File.ReadAllText(cfgPath)==old.Replace("hdr=0","hdr=1").Replace("output_resolution=auto","output_resolution=2560x1440"),"INI diff");
+        Assert(File.ReadAllText(Path.Combine(fixture,"last-xc3.ini.bak"))==old,"backup");
+        Reject<InvalidOperationException>(()=>tri.Apply(v));
+    });
+    Check("FSR selection changes the plan alone and rejects stale launch edits",()=>
+    {
+        var v=tri.Inspect("xc3").Video!;
+        var old=File.ReadAllText(cfgPath);
+        tri.Apply(v with {Graphics=new() {["upscale"]="fsr3_balanced"}});
+        Assert(tri.StartInfo("xc3").ArgumentList.Contains("--upscale=fsr3_balanced"),"provider");
+        Reject<InvalidOperationException>(()=>tri.Apply(v));
+        Assert(File.ReadAllText(cfgPath)==old,"INI touched");
+        var info=tri.Inspect("xc3");
+        tri.Apply(info.Video! with {Graphics=info.Controls!.Mae});
+        Assert(tri.StartInfo("xc3").ArgumentList.Contains("--upscale=dlss_quality"),"restore MAE");
+        Assert(tri.Inspect("xc3").Video!.Graphics!["tonemap"]=="native","restore original color");
+    });
+    Check("Graphics choices are bounded and invalid combinations never partially persist",()=>
+    {
+        var v=tri.Inspect("xc3").Video!;
+        var old=File.ReadAllText(cfgPath);
+        var prefsFile=Path.Combine(fixture,"collection.json");
+        var prefsBefore=File.ReadAllText(prefsFile);
+        foreach(var pair in new[]{("upscale","xess_native"),("resolution","-1"),("hdr_peak_nits","90000"),
+            ("ssr","1\nfoo=1"),("arbitrary","1"),("upscale","dlss_quality --game=bad")})
+            Reject<ArgumentException>(()=>tri.Apply(v with {Counter="0", Graphics=new(){["gtao"]="1",[pair.Item1]=pair.Item2}}));
+        Assert(File.ReadAllText(cfgPath)==old && prefsBefore==File.ReadAllText(prefsFile),"invalid input changed files");
+    });
+
 }
 finally
 {
@@ -803,3 +1729,17 @@ finally
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        => Task.FromResult(responder(request));
+}
+
+sealed class Answers(Func<HttpRequestMessage, HttpResponseMessage> how) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        try { return Task.FromResult(how(request)); } catch (Exception ex) { return Task.FromException<HttpResponseMessage>(ex); }
+    }
+}

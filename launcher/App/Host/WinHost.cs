@@ -12,6 +12,9 @@ namespace XC2.Launcher.Host;
 /// </summary>
 public sealed class WinHost
 {
+    /// <summary>Runs before anything of the page (the language).</summary>
+    public Func<string>? PageScript;
+    public static bool PreviewMode => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT"));
     public const string VirtualHost = "app.xc2";
     public string Origin => "https://" + VirtualHost + "/";
     public event Action<string, string[]>? Message;
@@ -28,7 +31,9 @@ public sealed class WinHost
     CoreWebView2? web;
     readonly ConcurrentQueue<Action> queue = new();
     readonly List<string> earlyMessages = new();
-    bool pageReady;
+    bool pageReady, asleep, quiet;
+    readonly Queue<DateTime> falls = new();
+    DateTime slowAt;
 
     public WinHost(Content content, string webViewDataDir, bool devTools, int width = 1280, int height = 800)
     {
@@ -57,7 +62,7 @@ public sealed class WinHost
             lpfnWndProc = proc,
             hInstance = hinst,
             hCursor = LoadCursor(IntPtr.Zero, 32512),
-            hbrBackground = CreateSolidBrush(0x002E1409), // #09142E in BGR
+            hbrBackground = CreateSolidBrush(0x000F0605), // #05060F in BGR
             lpszClassName = "XC2PCLauncherWindow",
             hIcon = LoadIcon(hinst, new IntPtr(32512)),
             hIconSm = LoadIcon(hinst, new IntPtr(32512)),
@@ -77,7 +82,10 @@ public sealed class WinHost
         int y = work.top + (int)(wh - h) / 2;
 
         const uint style = 0x00CF0000u & ~0x00040000u; // WS_OVERLAPPEDWINDOW without WS_THICKFRAME (maximize supported)
-        hwnd = CreateWindowEx(0, "XC2PCLauncherWindow", "Xenoblade Chronicles 2 · PC Edition", style,
+        // Internal previews live off desktop, never in the foreground or task switcher.
+        if (PreviewMode) x=y=-24000;
+        const uint noActivateToolWindow=0x08000080;
+        hwnd = CreateWindowEx(PreviewMode ? noActivateToolWindow : 0u, "XC2PCLauncherWindow", "Xenoblade Chronicles Collection", style,
             x, y, w, h, IntPtr.Zero, IntPtr.Zero, hinst, IntPtr.Zero);
 
         var margins = new MARGINS { cyBottomHeight = 1 };
@@ -86,12 +94,12 @@ public sealed class WinHost
         DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
         int cornerPref = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(hwnd, 33, ref cornerPref, 4);
-        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0027);
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, PreviewMode ? 0x0037u : 0x0027u);
 
         SynchronizationContext.SetSynchronizationContext(new WinSyncContext(this));
         _ = StartWebViewAsync();
 
-        ShowWindow(hwnd, 5);
+        ShowWindow(hwnd, PreviewMode ? 4 : 5); // SW_SHOWNOACTIVATE in QA
         UpdateWindow(hwnd);
 
         while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
@@ -106,10 +114,11 @@ public sealed class WinHost
     {
         try
         {
-            var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection");
+            var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection" +
+                (PreviewMode ? " --disable-backgrounding-occluded-windows --disable-renderer-backgrounding" : ""));
             env = await CoreWebView2Environment.CreateAsync(null, webViewDataDir, opts);
             ctl = await env.CreateCoreWebView2ControllerAsync(hwnd);
-            ctl.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 9, 20, 46);
+            ctl.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 5, 6, 15);
             Resize();
 
             web = ctl.CoreWebView2;
@@ -137,34 +146,93 @@ public sealed class WinHost
                     OpenExternalUrl(e.Uri);
                 }
             };
-            web.ProcessFailed += (_, e) => LauncherLog.Write("webview failed: " + e.ProcessFailedKind);
+            web.ProcessFailed += OnProcessFailed;
 
+            await web.AddScriptToExecuteOnDocumentCreatedAsync(PageScript?.Invoke() ?? "");
             var startSuffix = Environment.GetEnvironmentVariable("XC2_LAUNCHER_START") ?? "";
+            if(PreviewMode)
+                await web.AddScriptToExecuteOnDocumentCreatedAsync("""
+                    window.launcherPreview=true;
+                    for(const type of ['keydown','keyup','click','pointerdown','pointermove','drop'])
+                      window.addEventListener(type,e=>{if(e.isTrusted){e.stopImmediatePropagation();e.preventDefault();}},true);
+                    """);
             web.Navigate(Origin + "ui/index.html" + startSuffix);
-            ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            if(!PreviewMode) ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            Rest(IsIconic(hwnd));
         }
         catch (Exception ex)
         {
             LauncherLog.Write("webview startup error: " + ex);
-            MessageBoxW(hwnd, "Não foi possível iniciar a interface do Launcher (Microsoft Edge WebView2).\n\n" + ex.Message,
+            MessageBoxW(hwnd, XC2.Core.Lang.T("Não foi possível abrir a janela do launcher (Microsoft Edge WebView2).") + "\n\n" + ex.Message,
                 "Xenoblade Chronicles 2 PC Edition", 0x10);
             Environment.Exit(3);
         }
     }
 
+    /// <summary>The page fell or froze. Put it back instead of leaving a dead window, unless it keeps falling.</summary>
+    void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        LauncherLog.Write("webview failed: " + e.ProcessFailedKind + " " + e.Reason);
+        bool browser = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+        bool page = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited;
+        // one report of a slow answer may be a slow disk; a second one within half a minute is a freeze
+        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+        {
+            page = DateTime.UtcNow - slowAt < TimeSpan.FromSeconds(30);
+            slowAt = page ? default : DateTime.UtcNow;
+        }
+        if (!browser && !page) return;
+        while (falls.Count > 0 && DateTime.UtcNow - falls.Peek() > TimeSpan.FromMinutes(1)) falls.Dequeue();
+        falls.Enqueue(DateTime.UtcNow);
+        if (falls.Count > 3) { LauncherLog.Write("webview: gave up putting the page back"); return; }
+        Invoke(() =>
+        {
+            pageReady = asleep = false;
+            if (!browser) { web?.Reload(); return; }
+            try { ctl?.Close(); } catch { }
+            ctl = null; web = null;
+            _ = StartWebViewAsync();
+        });
+    }
+
+    /// <summary>A game is open: the launcher keeps to itself.</summary>
+    public void Quiet(bool on) => Invoke(() => { quiet = on; Level(); if (on) Task.Run(() => Housekeeping.Now(true)); });
+
+    void Level()
+    {
+        try { if (web != null) web.MemoryUsageTargetLevel = quiet || asleep ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal; }
+        catch (Exception ex) { LauncherLog.Write("webview level: " + ex.Message); }
+    }
+
+    /// <summary>Minimized, the page is put to sleep whole: no drawing, no timers, and its memory goes back to Windows.</summary>
+    async void Rest(bool on)
+    {
+        if (ctl == null || web == null || on == asleep) return;
+        asleep = on;
+        try
+        {
+            if (on)
+            {
+                ctl.IsVisible = false;
+                Level();
+                await web.TrySuspendAsync();
+                _ = Task.Run(() => Housekeeping.Now(true));
+            }
+            else
+            {
+                web.Resume();
+                ctl.IsVisible = true;
+                Level();
+                Resize();
+                if (pageReady) { foreach (var pending in earlyMessages) web.PostWebMessageAsString(pending); earlyMessages.Clear(); }
+            }
+        }
+        catch (Exception ex) { LauncherLog.Write("webview rest: " + ex.Message); }
+    }
+
     async void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
         var path = new Uri(e.Request.Uri).AbsolutePath;
-        if (!path.StartsWith("/media/", StringComparison.OrdinalIgnoreCase))
-        {
-            var got = content.Get(path);
-            e.Response = got is { } g
-                ? env!.CreateWebResourceResponse(new MemoryStream(g.Data), 200, "OK",
-                    $"Content-Type: {g.Mime}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *")
-                : env!.CreateWebResourceResponse(null, 404, "Not Found", "Cache-Control: no-store");
-            return;
-        }
-
         var deferral = e.GetDeferral();
         try
         {
@@ -202,19 +270,20 @@ public sealed class WinHost
         }
         catch { }
 
-        if (json.Contains("\"t\":\"ready\""))
+        if (!pageReady && (json.Contains("\"t\":\"collection\"") || json.Contains("\"t\":\"ready\"")))
         {
             pageReady = true;
             foreach (var pending in earlyMessages) web!.PostWebMessageAsString(pending);
             earlyMessages.Clear();
 
-            if (Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT") is { Length: > 0 } spec)
+            if (!shooting && Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT") is { Length: > 0 } spec && (shooting = true))
                 _ = CaptureShotsAsync(spec);
         }
 
         Message?.Invoke(json, files.ToArray());
     }
 
+    bool shooting;
     /// <summary>Automated visual QA capture: XC2_LAUNCHER_SHOT="path1.png@1500;path2.png@2500:tab=saves"</summary>
     async Task CaptureShotsAsync(string spec)
     {
@@ -243,7 +312,7 @@ public sealed class WinHost
 
     public void Post(string json) => Invoke(() =>
     {
-        if (web == null || !pageReady) { earlyMessages.Add(json); return; }
+        if (web == null || !pageReady || asleep) { if (json.StartsWith("{\"t\":\"setup3\"")) earlyMessages.RemoveAll(m => m.StartsWith("{\"t\":\"setup3\"")); earlyMessages.Add(json); if (earlyMessages.Count > 400) earlyMessages.RemoveAt(0); return; }
         web.PostWebMessageAsString(json);
     });
 
@@ -256,11 +325,11 @@ public sealed class WinHost
     public void Minimize() => Invoke(() => ShowWindow(hwnd, 6));
     public void ToggleMaximize() => Invoke(() => ShowWindow(hwnd, IsZoomed(hwnd) ? 9 : 3));
     public void Close() => Invoke(() => PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero));
-    public void Activate() => Invoke(() => { if (IsIconic(hwnd)) ShowWindow(hwnd, 9); SetForegroundWindow(hwnd); });
+    public void Activate() => Invoke(() => { if (PreviewMode) return; if (IsIconic(hwnd)) ShowWindow(hwnd, 9); SetForegroundWindow(hwnd); });
 
     void Resize()
     {
-        if (ctl == null) return;
+        if (ctl == null || IsIconic(hwnd)) return;
         GetClientRect(hwnd, out var r);
         ctl.Bounds = new System.Drawing.Rectangle(0, 0, r.right - r.left, r.bottom - r.top);
     }
@@ -292,6 +361,8 @@ public sealed class WinHost
                 }
                 break;
             case 0x0005: // WM_SIZE
+                Rest(wp == (IntPtr)1);
+                if (wp == (IntPtr)1) return IntPtr.Zero;
                 Resize();
                 Post("{\"t\":\"max\",\"on\":" + (IsZoomed(h) ? "true" : "false") + "}");
                 return IntPtr.Zero;
@@ -300,7 +371,7 @@ public sealed class WinHost
                 break;
             case 0x0006: // WM_ACTIVATE
                 bool active = (wp.ToInt64() & 0xFFFF) != 0;
-                if (active) ctl?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+                if (active && !PreviewMode) ctl?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
                 Post("{\"t\":\"focus\",\"on\":" + (active ? "true" : "false") + "}");
                 break;
             case 0x02E0: // WM_DPICHANGED
@@ -318,8 +389,8 @@ public sealed class WinHost
         return DefWindowProc(h, msg, wp, lp);
     }
 
-    public string? PickFile(string title, string filterName, string pattern) => PickOnUiThread(title, false, filterName, pattern);
-    public string? PickFolder(string title) => PickOnUiThread(title, true, null, null);
+    public string? PickFile(string title, string filterName, string pattern) => PickOnUiThread(XC2.Core.Lang.T(title), false, XC2.Core.Lang.T(filterName), pattern);
+    public string? PickFolder(string title) => PickOnUiThread(XC2.Core.Lang.T(title), true, null, null);
 
     string? PickOnUiThread(string title, bool folder, string? filterName, string? pattern)
     {

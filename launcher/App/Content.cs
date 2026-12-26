@@ -17,10 +17,12 @@ public sealed class Content
     readonly Dictionary<string, string> embedded;
 
     public Func<string, (byte[] Data, string Mime)?>? BgmProvider;
+    public Func<string, (byte[] Data, string Mime)?>? BgmThreeProvider; // the music of Xenoblade 3
     public Func<string, (byte[] Data, string Mime)?>? SfxProvider;
     public Func<string, (byte[] Data, string Mime)?>? ArtProvider;
     public Func<string, (byte[] Data, string Mime)?>? IconProvider;
     public Func<string, (byte[] Data, string Mime)?>? PackThumbProvider;
+    public string PreviewFolder {get; set;} = "";
     public string? VisualKitDir { get; set; }
 
     static readonly Dictionary<string, string> ArtMap = new(StringComparer.OrdinalIgnoreCase)
@@ -67,6 +69,14 @@ public sealed class Content
         var path = Uri.UnescapeDataString(rawPath.Split('?', '#')[0]).TrimStart('/');
         try
         {
+            if(path.StartsWith("preview/",StringComparison.Ordinal) && path.EndsWith(".bmp",StringComparison.Ordinal))
+                return CollectionSlots.Preview(PreviewFolder,path[8..^4]);
+            if (path is "covers/1.jpg" or "covers/2.jpg" or "covers/3.jpg" or
+                        "covers/1l.png" or "covers/2l.png" or "covers/3l.png")
+            {
+                var file = Path.Combine(LauncherPaths.DataDir, "collection-art", Path.GetFileName(path));
+                return File.Exists(file) ? (File.ReadAllBytes(file), MimeOf(path)) : null;
+            }
             if (path.StartsWith("ui/", StringComparison.OrdinalIgnoreCase))
             {
                 if (!embedded.TryGetValue(path, out var res)) return null;
@@ -111,6 +121,9 @@ public sealed class Content
                 var id = Path.GetFileNameWithoutExtension(path["media/bgm/".Length..]);
                 return BgmProvider(id);
             }
+
+            if (path.StartsWith("media/bgm3/", StringComparison.OrdinalIgnoreCase) && BgmThreeProvider != null)
+                return BgmThreeProvider(Path.GetFileNameWithoutExtension(path["media/bgm3/".Length..]));
 
             if (path.StartsWith("media/sfx/", StringComparison.OrdinalIgnoreCase) && SfxProvider != null)
             {

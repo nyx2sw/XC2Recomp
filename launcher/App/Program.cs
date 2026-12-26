@@ -10,6 +10,8 @@ internal static class Program
     static int Main(string[] args)
     {
         LauncherLog.Init();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LauncherLog.Write("unhandled: " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { LauncherLog.Write("task: " + e.Exception.GetBaseException().Message); e.SetObserved(); };
         bool devTools = args.Any(a => a.Equals("--dev", StringComparison.OrdinalIgnoreCase));
         bool shotMode = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT"));
 
@@ -18,7 +20,6 @@ internal static class Program
         string? updatedVersion = ParseStringArg(args, "--updated-version");
         if (prevPid > 0)
             LauncherUpdater.WaitForPreviousProcess(prevPid);
-        LauncherUpdater.CleanupPreviousBinary(Environment.ProcessPath);
 
         // Single-instance guard (bypassed only during automated screenshot QA if needed)
         using var mutex = new Mutex(true, @"Local\XC2PCEditionLauncherSingleInstance", out bool isFirst);
@@ -28,18 +29,33 @@ internal static class Program
             return 0;
         }
 
+        var asm = typeof(Program).Assembly; // a folder of the page keeps the build's own separator in the name
+        Lang.Open = name => asm.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\', '/') == name) is { } found ? asm.GetManifestResourceStream(found) : null;
+        Lang.Use(LauncherConfig.Load().Language);
+        var projectRoot = GameInstall.FindProjectRoot();
+        try
+        {
+            LauncherUpdater.RecoverInterruptedUpdate(projectRoot);
+            LauncherUpdater.CleanupPreviousBinary(Environment.ProcessPath);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Write($"update recovery: {ex.Message}");
+            MessageBoxW(IntPtr.Zero, Lang.T(ex.Message), Lang.T("Recuperação da atualização"), 0x10);
+            return 4;
+        }
         if (WinHost.RuntimeVersion() == null)
         {
             MessageBoxW(IntPtr.Zero,
-                "Microsoft Edge WebView2 Runtime não foi encontrado neste PC.\nInstale o WebView2 Runtime da Microsoft para abrir o Launcher.",
+                Lang.T("O launcher precisa do Microsoft Edge WebView2 Runtime, que não está neste PC. Instale pelo site da Microsoft e abra de novo."),
                 "Xenoblade Chronicles 2 · PC Edition", 0x10);
             return 3;
         }
 
-        var projectRoot = GameInstall.FindProjectRoot();
         var config = LauncherConfig.Load();
         var content = new Content();
         var host = new WinHost(content, LauncherPaths.WebViewDataDir, devTools);
+        host.PageScript = () => Lang.PageScript(config.Language);
         var backend = new Backend(host, content, projectRoot, config, updatedVersion);
 
         host.Message += backend.OnMessage;

@@ -6,7 +6,7 @@ using XC2.Launcher.Host;
 
 namespace XC2.Launcher;
 
-public sealed class Backend
+public sealed partial class Backend
 {
     static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -24,11 +24,13 @@ public sealed class Backend
     SetupPreflightResult? lastSetupPreflight;
     CancellationTokenSource? dlssCts;
     bool dlssRunning;
+    CancellationTokenSource? unburgerCts;
+    bool unburgerRunning;
     CancellationTokenSource? shaderCts;
     bool shaderRunning;
     CancellationTokenSource? updateCts;
     bool updateChecking;
-    bool updateApplying;
+    volatile bool updateApplying;
     UpdateCheckResult? lastUpdateCheck;
     readonly string? justUpdatedVersion;
 
@@ -51,20 +53,24 @@ public sealed class Backend
         var installDir = GameInstall.ResolveInstallDir(config, projectRoot);
         install = GameInstall.Inspect(installDir, projectRoot, computeHashes: false);
         hardware = SystemProbe.Probe(install.InstallDir);
+        CollectionGraphics.LightGpu = GpuTier.IsLight(hardware);
         audio = new GameAudio(install.RomfsDir, LauncherPaths.MediaCacheDir);
         artwork = new GameArtwork(install.RomfsDir, LauncherPaths.MediaCacheDir);
 
         BindContentProviders();
+        host.Closing += () => setupMaker?.Cancel();
         runner.Exited += OnGameExited;
     }
 
     void BindContentProviders()
     {
         content.VisualKitDir = install.VisualKitDir;
-        content.ArtProvider = k => artwork.GetArtPng(k);
-        content.IconProvider = n => artwork.GetIconPng(n);
-        content.BgmProvider = id => audio.GetBgmOgg(id);
-        content.SfxProvider = id => audio.GetSfxWav(id);
+        content.ArtProvider = k => { Housekeeping.Soon(); return artwork.GetArtPng(k); };
+        content.IconProvider = n => { Housekeeping.Soon(); return artwork.GetIconPng(n); };
+        content.BgmProvider = id => { Housekeeping.Soon(); return audio.GetBgmOgg(id); };
+        content.BgmThreeProvider = id => { Housekeeping.Soon(); return audioThree.GetOgg(content.PreviewFolder ?? "", id); };
+        content.SfxProvider = id => { Housekeeping.Soon(); return audio.GetSfxWav(id); };
+        Housekeeping.Release = () => artwork.Release();
         content.PackThumbProvider = ResolvePackThumbnail;
     }
 
@@ -96,8 +102,16 @@ public sealed class Backend
         var type = (string?)msg["t"] ?? "";
         switch (type)
         {
+            case "drawn":
+                using (var me = System.Diagnostics.Process.GetCurrentProcess()) LauncherLog.Write($"first picture after {(DateTime.Now - me.StartTime).TotalMilliseconds:0} ms, {(string?)msg["on"]}");
+                Housekeeping.Soon();
+                return;
+            case "collection":
+                Task.Run(() => CollectionCommand(msg));
+                return;
             case "ready":
-                Task.Run(HandleReady);
+                if (Interlocked.Exchange(ref started,1)==0) Task.Run(() => Guard("ready", HandleReady));
+                else Task.Run(() => Guard("ready", () => PushFullState(includeHashes: false))); // the page came back and has everything to learn again
                 return;
             case "win":
                 switch ((string?)msg["a"])
@@ -128,6 +142,10 @@ public sealed class Backend
         }
     }
 
+    (int FilesUpdated, int AddedHints) SyncBundledRuntime(string installDir) =>
+        LauncherUpdater.SyncBundledRuntimeIfOutdated(projectRoot, installDir,
+            file => typeof(Backend).Assembly.GetManifestResourceStream($"pc_ui/{file}"));
+
     void HandleReady()
     {
         audio.WarmupAsync(config.MusicTrack);
@@ -140,7 +158,7 @@ public sealed class Backend
         {
             try
             {
-                var (n, _) = LauncherUpdater.SyncBundledRuntimeIfOutdated(projectRoot, install.InstallDir);
+                var (n, _) = SyncBundledRuntime(install.InstallDir);
                 autoSyncedFiles = n;
                 if (n > 0)
                     install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: false);
@@ -148,26 +166,30 @@ public sealed class Backend
             catch (Exception ex) { LauncherLog.Write($"runtime-sync startup warning: {ex.Message}"); }
         }
 
+        // A new installation has settings no preset wrote yet: nothing of the game's menu to keep
+        if (config.OnboardingCompleted) AdoptGameChanges();
+        else if (GameRunner.StartFromRecommended(install, config, hardware)) config.Save();
         PushFullState(includeHashes: false);
         // Compute binary SHA-256 hashes asynchronously so initial render is instant
         Task.Run(() =>
         {
             install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: true);
             PushState("install", install);
+            Housekeeping.Soon();
         });
 
         if (!string.IsNullOrWhiteSpace(justUpdatedVersion))
         {
             string hintMsg = install.HintsNewerThanAot
-                ? $"Atualizado para {justUpdatedVersion}! Novos hints AOT disponíveis em Configurações › Sistema."
-                : $"Launcher e runtime atualizados para {justUpdatedVersion} com sucesso!";
+                ? $"Atualizado para {justUpdatedVersion}. Há código novo para compilar em Configurações › Sistema."
+                : $"Atualizado para {justUpdatedVersion}.";
             Toast(hintMsg, "decide");
         }
         else if (autoSyncedFiles > 0)
         {
             string msg = install.HintsNewerThanAot
-                ? $"Runtime atualizado automaticamente ({autoSyncedFiles} arquivos). Novos hints AOT disponíveis em Configurações › Sistema."
-                : $"Runtime da pasta do jogo sincronizado automaticamente com a versão v{LauncherUpdater.CurrentVersion} ({autoSyncedFiles} arquivos).";
+                ? "O motor do jogo foi atualizado. Há código novo para compilar em Configurações › Sistema."
+                : "O motor do jogo foi atualizado.";
             Toast(msg, "decide");
         }
 
@@ -183,15 +205,28 @@ public sealed class Backend
         }
     }
 
+    bool AdoptGameChanges()
+    {
+        try
+        {
+            if (!GameRunner.AdoptGameChanges(install, config, hardware)) return false;
+            config.Save();
+            return true;
+        }
+        catch (Exception ex) { LauncherLog.Write("game changes: " + ex.Message); return false; }
+    }
+
     void DispatchCommand(string cmd, JsonNode m)
     {
+        if (updateApplying && cmd is "mods.activate" or "mods.install.pickZip" or "setup.start" or "aot.recompile")
+            throw new InvalidOperationException("Espere a operação atual terminar.");
+
         switch (cmd)
         {
             case "refresh":
                 install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: true);
                 hardware = SystemProbe.Probe(install.InstallDir);
                 PushFullState(includeHashes: true);
-                Toast("Estado atualizado.", "cursor");
                 break;
 
             case "preset.set":
@@ -199,6 +234,7 @@ public sealed class Backend
                 var presetId = (string?)m["id"] ?? "120_1440_dlaa";
                 var pickedPreset = LaunchPresets.Find(presetId);
                 config.Preset = pickedPreset.Id;
+                config.PresetChosen = true;
                 if (pickedPreset.TargetFps > 0) config.CustomXc2Fps = pickedPreset.TargetFps;
                 config.Save();
                 if (install.IsReadyToPlay || File.Exists(install.IniPath))
@@ -218,24 +254,12 @@ public sealed class Backend
 
             case "game.focus":
                 if (!runner.BringGameToFront())
-                    Toast("Não foi possível localizar a janela do jogo.", "error", isError: true);
+                    Toast("A janela do jogo não foi encontrada.", "error", isError: true);
                 break;
 
             case "theme.set":
                 var accent = (string?)m["accent"] ?? "aegis";
                 config.AccentTheme = accent is "aegis" or "pyra" or "mythra" or "torna" ? accent : "aegis";
-                config.Save();
-                PushState("config", config);
-                break;
-
-            case "sound.cycle":
-                config.SoundLevel = config.SoundLevel switch
-                {
-                    "off" => "low",
-                    "low" => "med",
-                    "med" => "high",
-                    _ => "off"
-                };
                 config.Save();
                 PushState("config", config);
                 break;
@@ -277,52 +301,39 @@ public sealed class Backend
                 var smBkp = new SaveManager(install.SaveUserDir, projectRoot);
                 var created = smBkp.CreateBackup(label);
                 PushSaves();
-                Toast($"Cópia de segurança criada: {created.Label}");
+                Toast("Cópia salva.");
                 break;
 
             case "saves.restore":
                 if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo antes de restaurar um save.");
+                    throw new InvalidOperationException("Feche o jogo primeiro.");
                 var path = (string?)m["path"] ?? "";
                 var smRes = new SaveManager(install.SaveUserDir, projectRoot);
                 var restored = smRes.RestoreFromFile(path);
                 PushSaves();
-                Toast($"Save restaurado: {restored.LandmarkName}. Uma cópia do anterior foi guardada.");
+                Toast("Save trocado. O anterior ficou nas cópias salvas.");
                 break;
 
             case "saves.import.pickFile":
                 if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo antes de importar um save.");
-                var pickedSav = host.PickFile("Selecionar save de Xenoblade Chronicles 2", "Save XC2 (*.sav)", "*.sav");
+                    throw new InvalidOperationException("Feche o jogo primeiro.");
+                var pickedSav = host.PickFile("Escolher save", "Save (*.sav)", "*.sav");
                 if (pickedSav != null)
                 {
                     var smImp = new SaveManager(install.SaveUserDir, projectRoot);
                     var imported = smImp.RestoreFromFile(pickedSav);
                     PushSaves();
-                    Toast($"Save importado: {imported.LandmarkName}.");
-                }
-                break;
-
-            case "saves.import.pickFolder":
-                if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo antes de importar um save.");
-                var pickedDir = host.PickFolder("Selecionar pasta com o save do jogo");
-                if (pickedDir != null)
-                {
-                    var smDir = new SaveManager(install.SaveUserDir, projectRoot);
-                    var imported = smDir.RestoreFromFile(pickedDir);
-                    PushSaves();
-                    Toast($"Save importado: {imported.LandmarkName}.");
+                    Toast("Save importado. O anterior ficou nas cópias salvas.");
                 }
                 break;
 
             case "saves.export":
-                var outDir = host.PickFolder("Escolher pasta de destino para exportar o save atual");
+                var outDir = host.PickFolder("Escolher onde guardar o save");
                 if (outDir != null)
                 {
                     var smExp = new SaveManager(install.SaveUserDir, projectRoot);
                     smExp.ExportActiveToFolder(outDir);
-                    Toast("Save exportado com sucesso.");
+                    Toast("Save exportado.");
                 }
                 break;
 
@@ -331,38 +342,44 @@ public sealed class Backend
                 break;
 
             case "mods.activate":
+                if (unburgerRunning)
+                    throw new InvalidOperationException("Espere a operação atual terminar.");
                 if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo antes de trocar pacotes de tradução ou mods.");
+                    throw new InvalidOperationException("Feche o jogo primeiro.");
                 var packId = (string?)m["id"] ?? "";
                 new ModManager(install).SetActiveResourcePack(packId);
                 PushMods();
                 PushIni();
                 PushSaves();
-                Toast(string.IsNullOrEmpty(packId) ? "Recursos originais do jogo restaurados." : "Pacote ativado com sucesso.");
+                Toast(string.IsNullOrEmpty(packId) ? "Pacote trocado." : "Pacote trocado.");
                 break;
 
             case "mods.install.pickZip":
+                if (unburgerRunning)
+                    throw new InvalidOperationException("Espere a operação atual terminar.");
                 if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo antes de instalar mods.");
-                var zip = host.PickFile("Selecionar pacote de tradução ou mod (.zip)", "Arquivo ZIP (*.zip)", "*.zip");
+                    throw new InvalidOperationException("Feche o jogo primeiro.");
+                var zip = host.PickFile("Escolher mod", "ZIP (*.zip)", "*.zip");
                 if (zip != null)
                 {
                     var installed = new ModManager(install).InstallDroppedPack(zip);
                     PushMods();
-                    Toast($"'{installed.Name}' instalado com sucesso.");
+                    PushIni();
+                    PushSaves();
+                    Toast("Mod instalado.");
                 }
                 break;
 
-            case "mods.install.pickFolder":
-                if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo antes de instalar mods.");
-                var modDir = host.PickFolder("Selecionar pasta do mod ou tradução");
-                if (modDir != null)
-                {
-                    var installed = new ModManager(install).InstallDroppedPack(modDir);
-                    PushMods();
-                    Toast($"'{installed.Name}' instalado com sucesso.");
-                }
+            case "mods.unburger.download":
+                HandleUnburgerDownload();
+                break;
+
+            case "mods.unburger.cancel":
+                HandleUnburgerCancel();
+                break;
+
+            case "mods.unburger.openRepo":
+                Process.Start(new ProcessStartInfo(UnburgerDownloader.OfficialRepoUrl) { UseShellExecute = true });
                 break;
 
             case "settings.save":
@@ -415,7 +432,7 @@ public sealed class Backend
                     ? Path.Combine(install.VisualKitDir, "01_atalhos", "xc2_pc_cristal.ico")
                     : artwork.EnsureCrystalIcon();
                 var lnk = SteamIntegration.CreateDesktopShortcut(exe, ico);
-                Toast("Atalho criado na Área de Trabalho.");
+                Toast("Atalho criado.");
                 break;
 
             case "system.logs":
@@ -428,20 +445,12 @@ public sealed class Backend
                 break;
 
             case "system.pickInstall":
-                var customDir = host.PickFolder("Selecionar pasta de instalação contendo xenoblade2.exe");
+                var customDir = host.PickFolder("Escolher a pasta do jogo");
                 if (customDir != null) SwitchInstallDir(customDir);
                 break;
 
             case "open.folder":
                 OpenFolder((string?)m["what"] ?? "install");
-                break;
-
-            case "open.log":
-                OpenFileInShell(install.LogPath);
-                break;
-
-            case "open.ini":
-                OpenFileInShell(install.IniPath);
                 break;
 
             case "setup.pickNup":
@@ -487,8 +496,27 @@ public sealed class Backend
                 });
                 break;
 
+            case "language.set":
+                config.Language = Lang.Normalize((string?)m["id"]);
+                config.Save();
+                Lang.Use(config.Language);
+                host.Post(JsonSerializer.Serialize(Lang.Message(), JsonOpts));
+                PushState("config", config);
+                PushSaves();
+                break;
+
             case "onboarding.complete":
+                // The first time, the game's texts start in the person's language too; Portuguese comes as a pack
+                if (!config.OnboardingCompleted && !File.Exists(Path.Combine(install.SaveUserDir, "bf2savefile.sav")) &&
+                    Lang.GameLanguage(Lang.Current) is { } gameLanguage)
+                {
+                    var first = IniSettings.Load(install.IniPath);
+                    first.Set("Display", "language", gameLanguage);
+                    first.SaveAtomic();
+                    PushIni();
+                }
                 config.OnboardingCompleted = true;
+                if (install.IsReadyToPlay) GameRunner.SyncPresetToIni(install, config, hardware);
                 config.OnboardingVersion = 1;
                 config.Save();
                 PushState("config", config);
@@ -498,12 +526,21 @@ public sealed class Backend
 
     void LaunchGame()
     {
+        if(Host.WinHost.PreviewMode)
+            throw new InvalidOperationException("Indisponível na prévia.");
+        lock (libraryLock)
+        {
+            if (external is { HasExited:false } || trilogy?.Inspect(Trilogy.Third).Running == true || trilogy?.Inspect(Trilogy.First).Running == true)
+                throw new InvalidOperationException("Feche o outro jogo primeiro.");
+        }
+        if (updateApplying)
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (!install.IsReadyToPlay)
-            throw new InvalidOperationException("Instalação incompleta: verifique xenoblade2.exe, xenoblade2_code.dll e romfs.");
+            throw new InvalidOperationException("Falta uma parte do jogo. Veja Configurações › Sistema.");
 
         try
         {
-            var (synced, _) = LauncherUpdater.SyncBundledRuntimeIfOutdated(projectRoot, install.InstallDir);
+            var (synced, _) = SyncBundledRuntime(install.InstallDir);
             if (synced > 0)
                 install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: false);
         }
@@ -515,6 +552,7 @@ public sealed class Backend
         playingSince = DateTime.Now;
         runner.Launch(plan);
         playing = true;
+        host.Quiet(true);
 
         PushIni();
         PushState("playing", new
@@ -535,6 +573,12 @@ public sealed class Backend
     void OnGameExited(int exitCode, TimeSpan elapsed)
     {
         playing = false;
+        host.Quiet(false);
+        if (AdoptGameChanges())
+        {
+            PushState("config", config);
+            PushState("launchPlan", GameRunner.BuildPlan(install, config, hardware));
+        }
         PushState("playing", new { running = false, profile = activeLaunchProfile, lastExitCode = exitCode });
         PushIni();
         PushSaves();
@@ -542,9 +586,9 @@ public sealed class Backend
         Send(new JsonObject { ["t"] = "go", ["s"] = "home" });
         host.Activate();
         if (exitCode == 0)
-            Toast($"Sessão encerrada ({elapsed:hh\\:mm\\:ss}). Progresso atualizado.");
+            Toast($"Você jogou por {(int)elapsed.TotalHours}h{elapsed.Minutes:00}.");
         else
-            Toast($"O jogo encerrou com código {exitCode}. Confira os logs em Configurações › Sistema.", isError: true);
+            Toast($"O jogo fechou com um erro ({exitCode}). O registro está em Configurações › Sistema.", isError: true);
     }
 
     void SaveSettings(JsonNode m)
@@ -557,8 +601,8 @@ public sealed class Backend
             if (lObj["preset"] != null) config.Preset = LaunchPresets.Find(lObj["preset"]!.ToString()).Id;
             if (lObj["customXc2Fps"] != null && int.TryParse(lObj["customXc2Fps"]!.ToString(), out var fps))
                 config.CustomXc2Fps = fps == 0 ? 0 : Math.Clamp(fps, 30, 240);
-            if (lObj["custom4kSelectiveScale"] != null)
-                config.Custom4kSelectiveScale = (bool?)lObj["custom4kSelectiveScale"] ?? false;
+            if (lObj["xc2Distance"] != null && LauncherConfig.Xc2Distances.Contains(lObj["xc2Distance"]!.ToString()))
+                config.Xc2Distance = lObj["xc2Distance"]!.ToString();
             if (lObj["minimizeOnLaunch"] != null)
                 config.MinimizeOnLaunch = (bool?)lObj["minimizeOnLaunch"] ?? false;
             if (lObj["closeAfterLaunch"] != null)
@@ -573,6 +617,17 @@ public sealed class Backend
                 config.MusicEnabled = (bool?)lObj["musicEnabled"] ?? true;
             if (lObj["musicTrack"] != null)
                 config.MusicTrack = lObj["musicTrack"]!.ToString();
+            config.Save();
+        }
+
+        // One of the things a preset decides, changed by hand: from here on it is the person's own set. It would be undone
+        // the next time the game opens otherwise.
+        if (config.Preset != "custom" && config.Preset == oldPreset &&
+            (config.CustomXc2Fps != oldCustomFps || m["ini"] is JsonObject own && (own.ContainsKey("Graphics.upscale") || own.ContainsKey("Graphics.resolution"))))
+        {
+            var from = LaunchPresets.Find(config.Preset);
+            if (config.CustomXc2Fps == oldCustomFps && from.TargetFps > 0) config.CustomXc2Fps = from.TargetFps;
+            config.Preset = "custom";
             config.Save();
         }
 
@@ -610,8 +665,6 @@ public sealed class Backend
         PushState("config", config);
         PushIni();
         PushState("launchPlan", GameRunner.BuildPlan(install, config, hardware));
-        bool live = playing || GameRunner.IsGameRunning();
-        Toast(live ? "Configurações aplicadas ao vivo no jogo." : "Configurações salvas.");
     }
 
     void ResetRecommendedSettings()
@@ -627,48 +680,49 @@ public sealed class Backend
         ini.Set("Graphics", "upscale_sharpness", "0.1");
         ini.Set("Graphics", "upscale_mip_bias", "auto");
         ini.Set("Graphics", "dlss_preset", "auto");
-        ini.Set("Graphics", "tonemap", "gt7");
-        ini.Set("Graphics", "bloom_mode", "physical");
+        ini.Set("Graphics", "tonemap", "native");
+        ini.Set("Graphics", "bloom_mode", "native");
         ini.Set("Graphics", "contact_shadows", "1");
-        ini.Set("Graphics", "env_shading", "1");
-        ini.Set("Graphics", "gtao", "1");
-        ini.Set("Graphics", "water_caustics", "1");
-        ini.Set("Graphics", "ssgi", "1");
-        ini.Set("Graphics", "ssr", "1");
+        ini.Set("Graphics", "env_shading", "0");
+        ini.Set("Graphics", "shadow_soften", "0");
+        ini.Set("Graphics", "gtao", "0");
+        ini.Set("Graphics", "sun_shafts", "1");
+        ini.Set("Graphics", "water_caustics", "0");
+        ini.Set("Graphics", "ssgi", "0");
+        ini.Set("Graphics", "ssr", "0");
         ini.Set("Performance", "show_fps", "0");
         ini.Set("Input", "amiibo", "0");
         ini.Set("Network", "discord_presence", "1");
         ini.SaveAtomic();
 
-        config.Preset = hardware.MonitorRefreshHz >= 100 ? "120_1440_dlaa" : "60_1440_dlaa";
-        config.CustomXc2Fps = hardware.MonitorRefreshHz >= 100 ? 120 : 60;
+        config.Preset = GameRunner.RecommendPreset(hardware, install).RecommendedPresetId;
+        config.CustomXc2Fps = LaunchPresets.Find(config.Preset).TargetFps is > 0 and var target ? target : 60;
         config.Save();
         GameRunner.SyncPresetToIni(install, config, hardware);
 
         PushState("config", config);
         PushIni();
         PushState("launchPlan", GameRunner.BuildPlan(install, config, hardware));
-        bool live = playing || GameRunner.IsGameRunning();
-        Toast(live ? "Padrões recomendados aplicados ao vivo no jogo." : "Padrões recomendados restaurados.");
+        Toast("Ajuste recomendado aplicado.");
     }
 
     void RebuildShaderCache()
     {
         if (GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de recompilar o cache de shaders.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         var stamp = Path.Combine(install.ShaderCacheDir, "vk_precompile.stamp");
         if (File.Exists(stamp)) File.Delete(stamp);
         install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: false);
         PushState("install", install);
-        Toast("O cache de shaders será reconstruído na próxima abertura do jogo.");
+        Toast("Os shaders serão preparados na próxima vez que o jogo abrir.");
     }
 
     void HandleDlssDownload()
     {
         if (dlssRunning)
-            throw new InvalidOperationException("O download do NVIDIA DLSS já está em andamento.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de instalar a biblioteca NVIDIA DLSS.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
 
         dlssRunning = true;
         dlssCts?.Dispose();
@@ -698,7 +752,7 @@ public sealed class Backend
                 if (install.HasDlss && hardware.IsNvidiaRtx && (install.IsReadyToPlay || File.Exists(install.IniPath)))
                     GameRunner.SyncPresetToIni(install, config, hardware);
                 PushFullState(includeHashes: false);
-                Toast($"NVIDIA DLSS v{res.Version} instalado e verificado! DLSS 4.5 / DLAA prontos.", "decide");
+                Toast("DLSS instalado.", "decide");
             }
             catch (OperationCanceledException)
             {
@@ -708,12 +762,12 @@ public sealed class Backend
                     ["t"] = "dlssProgress",
                     ["stage"] = "Cancelado",
                     ["percent"] = 0,
-                    ["detail"] = "Download do NVIDIA DLSS cancelado.",
+                    ["detail"] = "Cancelado.",
                     ["isDone"] = true,
                     ["isError"] = true
                 });
                 PushState("dlss", new { running = false });
-                Toast("Download do NVIDIA DLSS cancelado.", isError: true);
+                Toast("Cancelado.", isError: true);
             }
             catch (Exception ex)
             {
@@ -739,18 +793,106 @@ public sealed class Backend
         if (dlssRunning && dlssCts != null && !dlssCts.IsCancellationRequested)
         {
             dlssCts.Cancel();
-            Toast("Cancelando download do DLSS...");
+            Toast("Cancelando…");
+        }
+    }
+
+    void HandleUnburgerDownload()
+    {
+        if (unburgerRunning)
+            throw new InvalidOperationException("Espere a operação atual terminar.");
+        if (playing || GameRunner.IsGameRunning())
+            throw new InvalidOperationException("Feche o jogo primeiro.");
+        if (!install.HasRomfs)
+            throw new InvalidOperationException("Instale o jogo primeiro.");
+
+        unburgerRunning = true;
+        unburgerCts?.Dispose();
+        unburgerCts = new CancellationTokenSource();
+        var ct = unburgerCts.Token;
+        PushState("unburger", new { running = true });
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await UnburgerDownloader.DownloadAndInstallLatestAsync(install, prog =>
+                {
+                    Send(new JsonObject
+                    {
+                        ["t"] = "unburgerProgress",
+                        ["stage"] = prog.Stage,
+                        ["percent"] = Math.Round(prog.Percent, 1),
+                        ["detail"] = prog.Detail,
+                        ["isDone"] = prog.IsDone,
+                        ["isError"] = prog.IsError
+                    });
+                }, ct);
+
+                unburgerRunning = false;
+                bool wasActive = IniSettings.Load(install.IniPath)
+                    .Get("Display", "resource_pack", "")
+                    .Equals(res.PackId, StringComparison.OrdinalIgnoreCase);
+
+                PushState("unburger", new { running = false });
+                PushMods();
+                PushIni();
+                PushSaves();
+                Toast(wasActive
+                    ? "Unburger atualizado."
+                    : "Unburger instalado. Ative na lista ao lado.", "decide");
+            }
+            catch (OperationCanceledException)
+            {
+                unburgerRunning = false;
+                Send(new JsonObject
+                {
+                    ["t"] = "unburgerProgress",
+                    ["stage"] = "Cancelado",
+                    ["percent"] = 0,
+                    ["detail"] = "Cancelado.",
+                    ["isDone"] = true,
+                    ["isError"] = true
+                });
+                PushState("unburger", new { running = false });
+                Toast("Cancelado.", isError: true);
+            }
+            catch (Exception ex)
+            {
+                unburgerRunning = false;
+                LauncherLog.Write($"unburger download failed: {ex.Message}");
+                Send(new JsonObject
+                {
+                    ["t"] = "unburgerProgress",
+                    ["stage"] = "Erro",
+                    ["percent"] = 0,
+                    ["detail"] = ex.Message,
+                    ["isDone"] = true,
+                    ["isError"] = true
+                });
+                PushState("unburger", new { running = false });
+                Toast($"Erro ao instalar Unburger: {ex.Message}", isError: true);
+            }
+        });
+    }
+
+    void HandleUnburgerCancel()
+    {
+        if (unburgerRunning && unburgerCts != null && !unburgerCts.IsCancellationRequested)
+        {
+            unburgerCts.Cancel();
+            Toast("Cancelando…");
         }
     }
 
     void HandleDlssPickLocal()
     {
         if (dlssRunning)
-            throw new InvalidOperationException("Aguarde o download do DLSS terminar.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de instalar a biblioteca NVIDIA DLSS.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
 
-        var picked = host.PickFile("Selecionar nvngx_dlss.dll oficial da NVIDIA", "NVIDIA DLSS (nvngx_dlss.dll)", "nvngx_dlss*.dll");
+        var picked = host.PickFile("Escolher nvngx_dlss.dll", "NVIDIA DLSS (nvngx_dlss.dll)", "nvngx_dlss*.dll");
         if (picked == null) return;
 
         var res = DlssDownloader.InstallFromLocalFile(picked, install.InstallDir);
@@ -758,17 +900,17 @@ public sealed class Backend
         if (install.HasDlss && hardware.IsNvidiaRtx && (install.IsReadyToPlay || File.Exists(install.IniPath)))
             GameRunner.SyncPresetToIni(install, config, hardware);
         PushFullState(includeHashes: false);
-        Toast($"NVIDIA DLSS v{res.Version} importado e verificado com sucesso!", "decide");
+        Toast("DLSS instalado.", "decide");
     }
 
     void HandleShaderCatalogBuild()
     {
         if (shaderRunning)
-            throw new InvalidOperationException("A geração do catálogo de shaders já está em andamento.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de gerar o catálogo de shaders.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         if (!install.HasRomfs)
-            throw new InvalidOperationException("Instale o arquivo .nup primeiro para gerar o catálogo de shaders.");
+            throw new InvalidOperationException("Instale o jogo primeiro.");
 
         shaderRunning = true;
         shaderCts?.Dispose();
@@ -802,7 +944,7 @@ public sealed class Backend
                 shaderRunning = false;
                 install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: false);
                 PushFullState(includeHashes: false);
-                Toast($"Catálogo pronto: {res.UniqueShaders:N0} shaders ({res.ElapsedSeconds:F1}s). Pré-compilação ativa na próxima abertura!", "decide");
+                Toast("Shaders prontos para a próxima vez que o jogo abrir.", "decide");
             }
             catch (OperationCanceledException)
             {
@@ -815,12 +957,12 @@ public sealed class Backend
                     ["stageCount"] = 4,
                     ["percent"] = 0,
                     ["shadersFound"] = 0,
-                    ["detail"] = "Geração do catálogo de shaders cancelada.",
+                    ["detail"] = "Cancelado.",
                     ["isDone"] = true,
                     ["isError"] = true
                 });
                 PushState("shaderBuild", new { running = false });
-                Toast("Geração do catálogo de shaders cancelada.", isError: true);
+                Toast("Cancelado.", isError: true);
             }
             catch (Exception ex)
             {
@@ -839,7 +981,7 @@ public sealed class Backend
                     ["isError"] = true
                 });
                 PushState("shaderBuild", new { running = false });
-                Toast($"Erro ao gerar catálogo de shaders: {ex.Message}", isError: true);
+                Toast(ex.Message, isError: true);
             }
         });
     }
@@ -849,7 +991,7 @@ public sealed class Backend
         if (shaderRunning && shaderCts != null && !shaderCts.IsCancellationRequested)
         {
             shaderCts.Cancel();
-            Toast("Cancelando geração de shaders...");
+            Toast("Cancelando…");
         }
     }
 
@@ -874,7 +1016,7 @@ public sealed class Backend
             acc.ShortcutsPath, acc.GridDir, targetExe, startDir, ico, artDir, launchOpts);
 
         PushSteam();
-        Toast($"Adicionado à Steam ({acc.PersonaName}) com {artCount} artes oficiais.");
+        Toast("Adicionado à Steam.");
     }
 
     void HandleSteamRemove(string userId)
@@ -885,22 +1027,25 @@ public sealed class Backend
 
         bool removed = SteamIntegration.RemoveShortcut(acc.ShortcutsPath);
         PushSteam();
-        Toast(removed ? $"Removido da biblioteca Steam ({acc.PersonaName})." : "O atalho não estava presente na Steam.");
+        Toast(removed ? "Removido da Steam." : "Removido da Steam.");
     }
 
     void SwitchInstallDir(string dir)
     {
+        if (updateApplying)
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de trocar a pasta de instalação.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         if (!File.Exists(Path.Combine(dir, "xenoblade2.exe")))
-            throw new FileNotFoundException("A pasta escolhida não contém o executável do jogo.", dir);
+            throw new FileNotFoundException("Essa pasta não tem o jogo.", dir);
 
         config.InstallPath = dir;
         config.Save();
-        try { LauncherUpdater.SyncBundledRuntimeIfOutdated(projectRoot, dir); }
+        try { SyncBundledRuntime(dir); }
         catch (Exception ex) { LauncherLog.Write($"runtime-sync switch warning: {ex.Message}"); }
         install = GameInstall.Inspect(dir, projectRoot, computeHashes: true);
         hardware = SystemProbe.Probe(install.InstallDir);
+        CollectionGraphics.LightGpu = GpuTier.IsLight(hardware);
         audio = new GameAudio(install.RomfsDir, LauncherPaths.MediaCacheDir);
         artwork = new GameArtwork(install.RomfsDir, LauncherPaths.MediaCacheDir);
         BindContentProviders();
@@ -908,11 +1053,18 @@ public sealed class Backend
         artwork.WarmupAsync();
 
         PushFullState(includeHashes: true);
-        Toast("Pasta de instalação atualizada.");
+        Toast("Pasta trocada.");
     }
 
     void HandleDrop(string filePath, string context)
     {
+        if (context == "three")
+        {
+            CollectionCommand(new JsonObject { ["action"] = filePath.EndsWith(".nup", StringComparison.OrdinalIgnoreCase) ? "setupFile" : "importSave", ["id"] = Trilogy.Third, ["path"] = filePath });
+            return;
+        }
+        if (updateApplying)
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (filePath.EndsWith(".nup", StringComparison.OrdinalIgnoreCase))
         {
             HandleSetupInspect(filePath, null);
@@ -921,7 +1073,7 @@ public sealed class Backend
             return;
         }
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de importar saves ou instalar mods.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         bool looksLikeSave =
             filePath.EndsWith(".sav", StringComparison.OrdinalIgnoreCase) ||
             (Directory.Exists(filePath) && File.Exists(Path.Combine(filePath, "bf2savefile.sav")));
@@ -930,19 +1082,23 @@ public sealed class Backend
         {
             var imported = new SaveManager(install.SaveUserDir, projectRoot).RestoreFromFile(filePath);
             PushSaves();
-            Toast($"Save importado: {imported.LandmarkName}.");
+            Toast("Save importado. O anterior ficou nas cópias salvas.");
             return;
         }
 
+        if (unburgerRunning)
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         var pack = new ModManager(install).InstallDroppedPack(filePath);
         PushMods();
-        Toast($"'{pack.Name}' instalado com sucesso.");
+        PushIni();
+        PushSaves();
+        Toast("Mod instalado.");
     }
 
     void HandleSetupPickNup()
     {
         if (setupRunning)
-            throw new InvalidOperationException("Uma instalação já está em andamento.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         var picked = host.PickFile("Selecionar pacote Xenoblade Chronicles 2 Switch 2 Edition (.nup)", "Pacote NUP (*.nup)", "*.nup");
         if (picked != null)
             HandleSetupInspect(picked, null);
@@ -951,7 +1107,7 @@ public sealed class Backend
     void HandleSetupInspect(string nupPath, string? targetDir)
     {
         if (string.IsNullOrWhiteSpace(nupPath))
-            throw new ArgumentException("Selecione um arquivo .nup válido.");
+            throw new ArgumentException("Escolha um arquivo .nup.");
         string resolvedTarget = string.IsNullOrWhiteSpace(targetDir)
             ? Path.Combine(projectRoot, "games")
             : targetDir;
@@ -966,18 +1122,18 @@ public sealed class Backend
         });
         Toast(pre.ReadyToRun
             ? $"Pacote validado: {pre.Nup.GameTitle} v{pre.Nup.DisplayVersion} ({pre.Nup.PackageCount} pacotes)."
-            : (pre.BlockingReason ?? "Pacote verificado com pendências."),
+            : (pre.BlockingReason ?? "O arquivo não pode ser instalado."),
             isError: !pre.ReadyToRun);
     }
 
     void HandleSetupStart(string nupPath, string? targetDir, bool forceRecompileAot)
     {
         if (setupRunning)
-            throw new InvalidOperationException("A instalação inicial já está em andamento.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de iniciar a instalação.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         if (string.IsNullOrWhiteSpace(nupPath))
-            throw new ArgumentException("Selecione um arquivo .nup antes de iniciar.");
+            throw new ArgumentException("Escolha um arquivo .nup.");
 
         string resolvedTarget = string.IsNullOrWhiteSpace(targetDir)
             ? Path.Combine(projectRoot, "games")
@@ -1047,12 +1203,12 @@ public sealed class Backend
                     ["stageIndex"] = 0,
                     ["stageCount"] = 6,
                     ["percent"] = 0,
-                    ["detail"] = "Instalação cancelada pelo usuário.",
+                    ["detail"] = "Cancelado.",
                     ["isDone"] = true,
                     ["isError"] = true
                 });
                 PushState("setup", new { running = false, preflight = lastSetupPreflight, statusName = setupPipeline.StatusName, isAvailable = setupPipeline.IsAvailable });
-                Toast("Instalação cancelada.", isError: true);
+                Toast("Cancelado.", isError: true);
             }
             catch (Exception ex)
             {
@@ -1070,7 +1226,7 @@ public sealed class Backend
                     ["isError"] = true
                 });
                 PushState("setup", new { running = false, preflight = lastSetupPreflight, statusName = setupPipeline.StatusName, isAvailable = setupPipeline.IsAvailable });
-                Toast($"Erro na instalação: {ex.Message}", isError: true);
+                Toast(ex.Message, isError: true);
             }
         });
     }
@@ -1080,18 +1236,18 @@ public sealed class Backend
         if (setupRunning && setupCts != null && !setupCts.IsCancellationRequested)
         {
             setupCts.Cancel();
-            Toast("Cancelando instalação...");
+            Toast("Cancelando…");
         }
     }
 
     void HandleAotRecompile()
     {
         if (setupRunning)
-            throw new InvalidOperationException("Uma operação de instalação ou recompilação já está em andamento.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de recompilar o código nativo (AOT).");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         if (!install.HasExefsForAot)
-            throw new InvalidOperationException("Pasta exefs/main não encontrada nesta instalação.");
+            throw new InvalidOperationException("Falta uma parte do jogo. Instale de novo pelo arquivo .nup.");
 
         setupRunning = true;
         setupCts?.Dispose();
@@ -1141,12 +1297,12 @@ public sealed class Backend
                     ["stageIndex"] = 0,
                     ["stageCount"] = 1,
                     ["percent"] = 0,
-                    ["detail"] = "Recompilação AOT cancelada.",
+                    ["detail"] = "Cancelado.",
                     ["isDone"] = true,
                     ["isError"] = true
                 });
                 PushState("setup", new { running = false, preflight = lastSetupPreflight, statusName = setupPipeline.StatusName, isAvailable = setupPipeline.IsAvailable });
-                Toast("Recompilação AOT cancelada.", isError: true);
+                Toast("Cancelado.", isError: true);
             }
             catch (Exception ex)
             {
@@ -1187,14 +1343,14 @@ public sealed class Backend
             {
                 LauncherLog.Write($"updater: new version available {res.LatestTag} (current v{res.CurrentVersion})");
                 if (manual)
-                    Toast($"Nova versão {res.LatestTag} disponível! Clique em Atualizar agora.", "decide");
+                    Toast($"Versão {res.LatestTag} disponível.", "decide");
             }
             else if (manual)
             {
                 if (!string.IsNullOrWhiteSpace(res.Error))
                     Toast(res.Error, "error", isError: true);
                 else
-                    Toast($"Você já está na versão mais recente (v{res.CurrentVersion}).", "cursor");
+                    Toast("Você está na versão mais recente.", "cursor");
             }
         }
         catch (Exception ex)
@@ -1203,20 +1359,20 @@ public sealed class Backend
             LauncherLog.Write($"updater: check error: {ex.Message}");
             PushUpdaterState();
             if (manual)
-                Toast($"Falha ao verificar atualizações: {ex.Message}", "error", isError: true);
+                Toast(ex.Message, "error", isError: true);
         }
     }
 
     void HandleUpdateApply()
     {
         if (updateApplying)
-            throw new InvalidOperationException("Uma atualização já está em andamento.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de aplicar a atualização.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         if (setupRunning || dlssRunning || shaderRunning)
-            throw new InvalidOperationException("Aguarde a operação em andamento terminar antes de atualizar.");
+            throw new InvalidOperationException("Espere a operação atual terminar.");
         if (lastUpdateCheck == null || !lastUpdateCheck.HasUpdate)
-            throw new InvalidOperationException("Nenhuma atualização pendente. Clique em Verificar atualizações primeiro.");
+            throw new InvalidOperationException("Nenhuma atualização.");
 
         var release = lastUpdateCheck;
         updateApplying = true;
@@ -1248,11 +1404,9 @@ public sealed class Backend
                     },
                     ct);
 
-                updateApplying = false;
-
                 if (res.LauncherReplaced && !string.IsNullOrEmpty(res.NewLauncherPath))
                 {
-                    Toast($"Atualização {res.TargetTag} aplicada! Reiniciando o launcher...", "decide");
+                    Toast("Atualizado. O launcher vai reiniciar.", "decide");
                     await Task.Delay(900);
                     var psi = new ProcessStartInfo
                     {
@@ -1266,6 +1420,7 @@ public sealed class Backend
                     return;
                 }
 
+                updateApplying = false;
                 install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: true);
                 lastUpdateCheck = lastUpdateCheck with { HasUpdate = false, CurrentVersion = release.LatestVersion };
                 PushFullState(includeHashes: true);
@@ -1279,12 +1434,12 @@ public sealed class Backend
                     ["t"] = "updateProgress",
                     ["stage"] = "Cancelado",
                     ["percent"] = 0,
-                    ["detail"] = "Download da atualização cancelado.",
+                    ["detail"] = "Cancelado.",
                     ["isDone"] = true,
                     ["isError"] = true
                 });
                 PushUpdaterState();
-                Toast("Atualização cancelada.", isError: true);
+                Toast("Cancelado.", isError: true);
             }
             catch (Exception ex)
             {
@@ -1310,7 +1465,7 @@ public sealed class Backend
         if (updateApplying && updateCts != null && !updateCts.IsCancellationRequested)
         {
             updateCts.Cancel();
-            Toast("Cancelando atualização...");
+            Toast("Cancelando…");
         }
     }
 
@@ -1349,7 +1504,7 @@ public sealed class Backend
     {
         if (!File.Exists(path))
         {
-            Toast("Arquivo ainda não existe nesta instalação.", "error", isError: true);
+            Toast("Esse arquivo ainda não existe.", "error", isError: true);
             return;
         }
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -1358,7 +1513,8 @@ public sealed class Backend
     // ==================== State Push Helpers ====================
 
     bool IsJpNamesActive() =>
-        IniSettings.Load(install.IniPath).Get("Display", "resource_pack", "").Equals("pt-br-jp", StringComparison.OrdinalIgnoreCase);
+        new ModManager(install).IsJpNamesPack(
+            IniSettings.Load(install.IniPath).Get("Display", "resource_pack", ""));
 
     void PushFullState(bool includeHashes)
     {
@@ -1387,6 +1543,7 @@ public sealed class Backend
             setupPipeline = new { setupPipeline.StatusName, setupPipeline.IsAvailable },
             setup = new { running = setupRunning, preflight = lastSetupPreflight, statusName = setupPipeline.StatusName, isAvailable = setupPipeline.IsAvailable },
             dlss = new { running = dlssRunning },
+            unburger = new { running = unburgerRunning },
             shaderBuild = new { running = shaderRunning },
             updater = BuildUpdaterPayload(),
             playing = new { running = playing, profile = activeLaunchProfile, startedAt = playingSince.ToString("HH:mm:ss") },

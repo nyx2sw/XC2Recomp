@@ -46,8 +46,9 @@ public static class SaveParser
     const ushort BladePyra = 1001;
     const ushort BladeMythra = 1002;
 
-    public static ParsedSaveInfo ParseFile(string filePath, bool portuguese = true, bool jpNames = false)
+    public static ParsedSaveInfo ParseFile(string filePath, bool? inPortuguese = null, bool jpNames = false)
     {
+        bool portuguese = inPortuguese ?? Lang.Current == "pt"; // the names of places and people
         var fi = new FileInfo(filePath);
         if (!fi.Exists)
             return Invalid(filePath, "Arquivo não encontrado");

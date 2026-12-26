@@ -162,7 +162,7 @@ public sealed class SaveManager
     public ParsedSaveInfo RestoreFromFile(string sourceSavPath)
     {
         if (GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o Xenoblade Chronicles 2 antes de trocar ou restaurar saves.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
 
         if (Directory.Exists(sourceSavPath))
         {

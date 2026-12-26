@@ -31,10 +31,10 @@ public sealed class GameRunner
     {
         bool rtxDlss = hw.IsNvidiaRtx && install.HasDlss;
         string upscalerLabel = rtxDlss
-            ? "NVIDIA DLSS 4.5 / DLAA"
+            ? "NVIDIA DLSS"
             : hw.GpuVendor.Equals("Intel", StringComparison.OrdinalIgnoreCase)
-                ? "AMD FSR 3.1 / Intel XeSS"
-                : "AMD FSR 3.1 (automático)";
+                ? "FSR 3.1 / XeSS"
+                : "FSR 3.1";
 
         bool highRefresh = hw.MonitorRefreshHz >= 100;
         bool is4k = hw.ScreenWidth >= 3440 || hw.ScreenHeight >= 2160;
@@ -47,61 +47,62 @@ public sealed class GameRunner
         string tierLabel;
         string reason;
 
-        if (hw.GpuVramGb > 0 && hw.GpuVramGb <= 6.5)
+        bool strong = GpuTier.IsStrong(hw);
+        if (GpuTier.IsLight(hw))
+        {
+            presetId = "60_1080_qual";
+            tierLabel = "Placa simples";
+            reason = $"A {gpuShort} é uma placa simples: o jogo desenha em 720p e aumenta para 1080p.";
+        }
+        else if (hw.GpuVramGb > 0 && hw.GpuVramGb <= 6.5)
         {
             presetId = "60_1080_dlaa";
-            tierLabel = "Entrada / 60 FPS";
-            reason = $"Para {gpuShort} ({hw.GpuVramGb:0.#} GB VRAM), 1080p a 60 FPS entrega ótima nitidez e estabilidade com {upscalerLabel}.";
+            tierLabel = "Placa de entrada";
+            reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
         }
-        else if (hw.GpuVramGb >= 11.0)
+        else if (strong && hw.GpuVramGb >= 11.0)
         {
-            tierLabel = "Alto Desempenho";
+            tierLabel = "Placa forte";
             if (is4k)
             {
                 presetId = highRefresh ? "120_4k_dlss_qual" : "60_4k_dlaa";
-                reason = highRefresh
-                    ? $"Para {gpuShort} em monitor 4K {hw.MonitorRefreshHz} Hz, 4K Qualidade a 120 FPS combina nitidez máxima com alta fluidez."
-                    : $"Para {gpuShort} em tela 4K {hw.MonitorRefreshHz} Hz, 4K Nativo a 60 FPS entrega o máximo de detalhe visual.";
+                reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
             }
             else if (is1440p)
             {
                 presetId = highRefresh ? "120_1440_dlaa" : "60_1440_dlaa";
-                reason = highRefresh
-                    ? $"Para {gpuShort} em monitor 1440p {hw.MonitorRefreshHz} Hz, 1440p com {upscalerLabel} a 120 FPS aproveita toda a fluidez da tela."
-                    : $"Para {gpuShort} em monitor 1440p {hw.MonitorRefreshHz} Hz, 1440p nativo trava a 60 FPS constantes.";
+                reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
             }
             else
             {
                 presetId = highRefresh ? "120_1080_dlaa" : "60_1080_dlaa";
-                reason = highRefresh
-                    ? $"Para {gpuShort} em monitor {hw.ScreenWidth}×{hw.ScreenHeight} {hw.MonitorRefreshHz} Hz, 1080p a 120 FPS garante fluidez máxima."
-                    : $"Para {gpuShort} em monitor {hw.ScreenWidth}×{hw.ScreenHeight}, 1080p nativo com {upscalerLabel} mantém 60 FPS sólidos.";
+                reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
             }
         }
         else
         {
-            tierLabel = "Equilibrado";
+            tierLabel = "Placa intermediária";
             if (is4k || is1440p)
             {
                 presetId = "60_1440_dlaa";
-                reason = $"Para {gpuShort} no seu monitor {hw.ScreenWidth}×{hw.ScreenHeight}, 1440p a 60 FPS equilibra alta definição e estabilidade.";
+                reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
             }
             else if (highRefresh)
             {
                 presetId = "120_1080_dlaa";
-                reason = $"Para {gpuShort} em monitor 1080p {hw.MonitorRefreshHz} Hz, 1080p a 120 FPS aproveita a taxa de atualização com folga.";
+                reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
             }
             else
             {
                 presetId = "60_1080_dlaa";
-                reason = $"Para {gpuShort} em monitor 1080p {hw.MonitorRefreshHz} Hz, 1080p com {upscalerLabel} a 60 FPS oferece a melhor consistência.";
+                reason = $"Escolhido para a sua {gpuShort} e o seu monitor de {hw.ScreenWidth}×{hw.ScreenHeight} a {hw.MonitorRefreshHz} Hz.";
             }
         }
 
         string? diskWarn = null;
         if (!hw.DiskBudgetOk)
         {
-            diskWarn = $"Espaço livre baixo (C: {hw.FreeCDriveGb:0.#} GiB · {hw.InstallDriveLetter} {hw.FreeInstallDriveGb:0.#} GiB). Recomendamos manter ao menos 20 GiB livres em C: e 15 GiB na unidade do jogo.";
+            diskWarn = $"Pouco espaço livre em {hw.InstallDriveLetter} ({hw.FreeInstallDriveGb:0} GB). Deixe pelo menos 15 GB.";
         }
 
         var preset = LaunchPresets.Find(presetId);
@@ -171,6 +172,7 @@ public sealed class GameRunner
             ini.Set("Graphics", "contact_shadows", "0");
             ini.Set("Graphics", "env_shading", "0");
             ini.Set("Graphics", "gtao", "0");
+            ini.Set("Graphics", "sun_shafts", "0");
             ini.Set("Graphics", "water_caustics", "0");
             ini.Set("Graphics", "ssgi", "0");
             ini.Set("Graphics", "ssr", "0");
@@ -193,6 +195,44 @@ public sealed class GameRunner
         }
     }
 
+    /// <summary>Before the first guide is finished and until the person picks one, the preset is the one for this computer.</summary>
+    public static bool StartFromRecommended(InstallStatus install, LauncherConfig config, HardwareInfo hw)
+    {
+        if (config.OnboardingCompleted || config.PresetChosen) return false;
+        var preset = LaunchPresets.Find(RecommendPreset(hw, install).RecommendedPresetId);
+        if (preset.Id == config.Preset) return false;
+        config.Preset = preset.Id;
+        if (preset.TargetFps > 0) config.CustomXc2Fps = preset.TargetFps;
+        return true;
+    }
+
+    /// <summary>
+    /// What was changed in the game's own menu wins over the preset: the launcher would write the preset back the next
+    /// time it opens the game. True when the person's set took its place. DLSS and FSR of the same kind count as equal,
+    /// as the preset itself picks between them by the card.
+    /// </summary>
+    public static bool AdoptGameChanges(InstallStatus install, LauncherConfig config, HardwareInfo hw)
+    {
+        var preset = LaunchPresets.Find(config.Preset);
+        if (preset.Id == "original" || !File.Exists(install.IniPath)) return false;
+        var ini = IniSettings.Load(install.IniPath);
+        string size = ini.Get("Graphics", "resolution", ""), up = ini.Get("Graphics", "upscale", ""), limit = ini.Get("Performance", "fps_limit", "");
+        if (size == "" || up == "" || limit == "") return false; // never written by a preset
+        int own = int.TryParse(limit, out int fps) ? fps == 0 ? 0 : Math.Clamp(fps, 30, 240) : 60;
+        if (preset.Id == "custom")
+        {
+            if (own == config.CustomXc2Fps) return false;
+            config.CustomXc2Fps = own;
+            return true;
+        }
+        static string Kind(string s) => s.Replace("dlss", "fsr3", StringComparison.OrdinalIgnoreCase);
+        bool same = size == preset.ResolutionScale && Kind(up) == Kind(preset.Upscale) && limit == preset.TargetFps.ToString();
+        if (same) return false;
+        config.Preset = "custom";
+        config.CustomXc2Fps = own;
+        return true;
+    }
+
     public static void SyncPresetToIni(
         InstallStatus install,
         LauncherConfig config,
@@ -204,6 +244,40 @@ public sealed class GameRunner
         ini.SaveAtomic();
     }
 
+    // One private history per install. A relative path avoids encoding the
+    // full Windows profile path again in the native filesystem hooks.
+    public static bool PrepareSaveHistory(ProcessStartInfo psi)
+    {
+        const string key = "SNX_XC2_HISTORY";
+        const string folder = "save-history";
+        psi.Environment.Remove(key);
+        if (!Path.IsPathFullyQualified(psi.WorkingDirectory)) return false;
+        try
+        {
+            var path = Path.Combine(psi.WorkingDirectory, folder);
+            var dir = new DirectoryInfo(path);
+            if (dir.LinkTarget != null) return false;
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
+            else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            dir.Refresh();
+            if (!dir.Exists || (dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            psi.Environment[key] = folder;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The file of a reach, or null for the game's own (also when the file isn't there).</summary>
+    public static string? DistancePack(string installDir, string? level)
+    {
+        if (level is not ("long" or "max")) return null;
+        string file = Path.Combine(installDir, $"mae-distance-xc2-{level}.bin");
+        return File.Exists(file) ? file : null;
+    }
+
     public static LaunchPlan BuildPlan(InstallStatus install, LauncherConfig config, HardwareInfo hw)
     {
         var preset = LaunchPresets.Find(config.Preset);
@@ -213,16 +287,17 @@ public sealed class GameRunner
         if (preset.Id == "custom")
         {
             int fps = config.CustomXc2Fps;
-            if (config.Custom4kSelectiveScale)
-            {
-                env["SNX_VK_EFFECT_SCALE_SIZES"] = "1024x576:2,512x288:2";
-                env["SNX_VK_NATIVE_SIZES"] = "3840x2160,3072x1728";
-            }
             var ini = IniSettings.Load(install.IniPath);
             var up = ini.Get("Graphics", "upscale", "dlss_native");
             var res = ini.Get("Graphics", "resolution", "1");
+            // As the presets of the same size: the game's 4K screens stay at 4K instead of growing with the scene
+            if (double.TryParse(res, System.Globalization.CultureInfo.InvariantCulture, out var scale) && scale >= 2.5)
+                env["SNX_VK_NATIVE_SIZES"] = "3840x2160,3072x1728";
             string fpsTag = fps == 0 ? " · Sem limite" : fps > 0 ? $" · {fps} FPS" : "";
-            summary = $"Personalizado · scale {res} · upscale {up}{fpsTag}";
+            string size = res switch { "1" => "576p", "1.25" => "720p", "1.3333" => "768p", "1.6667" => "960p", "1.875" => "1080p", "2" => "1152p",
+                "2.5" => "1440p", "3.75" => "4K", _ => res + "×" };
+            string how = up switch { "dlss_native" => " DLAA", "off" => "", "auto" => "", _ when up.StartsWith("dlss") => " DLSS", _ when up.StartsWith("fsr") => " FSR 3.1", _ => "" };
+            summary = $"Personalizado · {size}{how}{fpsTag}";
         }
         else if (preset.Id == "original")
         {
@@ -243,6 +318,10 @@ public sealed class GameRunner
             summary = preset.Name;
         }
 
+        // The game reads its maps through this pack. Not part of the .ini: it is read once, when the game opens.
+        if (preset.Id != "original" && DistancePack(install.InstallDir, config.Xc2Distance == "auto" ? GpuTier.IsStrong(hw) ? "long" : "original" : config.Xc2Distance) is { } pack)
+            env["SNX_XC2_DISTANCE"] = pack;
+
         // Visual & FPS settings are persisted to xenoblade2.ini (SyncPresetToIni) instead of CLI/env
         // overrides so every graphic/display/FPS setting can be hot-reloaded live in-game without restarting.
         return new LaunchPlan(
@@ -256,6 +335,7 @@ public sealed class GameRunner
 
     public int Launch(LaunchPlan plan)
     {
+        CpuCheck.Require();
         if (IsGameRunning())
             throw new InvalidOperationException("Xenoblade Chronicles 2 já está em execução.");
         if (!File.Exists(plan.ExePath))
@@ -268,9 +348,12 @@ public sealed class GameRunner
             Arguments = plan.Arguments,
             UseShellExecute = false
         };
+        psi.EnvironmentVariables.Remove("SNX_XC2_DISTANCE"); // only the choice made here
         foreach (var kv in plan.EnvVars)
             psi.EnvironmentVariables[kv.Key] = kv.Value;
 
+        if (!PrepareSaveHistory(psi))
+            LauncherLog.Write("history: directory unavailable, normal game saves remain enabled");
         var startedAt = DateTime.UtcNow;
         var proc = Process.Start(psi) ?? throw new InvalidOperationException("Não foi possível iniciar xenoblade2.exe.");
         proc.EnableRaisingEvents = true;

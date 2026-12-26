@@ -115,6 +115,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
 
     public async Task<SetupResult> RunAsync(SetupRequest request, Action<SetupProgress>? onProgress, CancellationToken ct)
     {
+        CpuCheck.Require(); // before the long copy
         var sw = Stopwatch.StartNew();
         const int totalStages = 6;
         void Report(string stage, int idx, double pct, string detail, string? log = null)
@@ -124,7 +125,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         }
 
         if (GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de executar a instalação inicial.");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
 
         // Stage 1: Preflight & TOC SHA-256 verification
         Report("Verificando pacote .nup", 1, 2, "Validando cabeçalho NUP v1 e SHA-256 do TOC...", $"Inspecionando {request.NupPath}");
@@ -312,7 +313,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     {
         var sw = Stopwatch.StartNew();
         if (GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo antes de recompilar o código nativo (AOT).");
+            throw new InvalidOperationException("Feche o jogo primeiro.");
 
         string targetDir = Path.GetFullPath(targetInstallDir);
         string dataDir = Path.Combine(targetDir, "xenoblade2_data");
@@ -461,8 +462,9 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         var hw = SystemProbe.Probe(targetDir);
         bool useDlss = hw.IsNvidiaRtx && hasDlss;
         bool highRefresh = hw.MonitorRefreshHz >= 100;
-        bool highResGpu = hw.GpuVramGb >= 11.0 && (hw.ScreenWidth >= 2560 || hw.ScreenHeight >= 1440);
-        int targetFps = highRefresh ? 120 : 60;
+        bool highResGpu = GpuTier.IsStrong(hw) && hw.GpuVramGb >= 11.0 && (hw.ScreenWidth >= 2560 || hw.ScreenHeight >= 1440);
+        bool light = GpuTier.IsLight(hw);
+        int targetFps = highRefresh && !light ? 120 : 60;
 
         var sb = new StringBuilder();
         sb.AppendLine("; Xenoblade Chronicles 2 — Switch 2 Edition 3.0.1 (PC Edition)");
@@ -475,25 +477,26 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         sb.AppendLine();
         sb.AppendLine("[Graphics]");
         sb.AppendLine("quality_preset=custom");
-        sb.AppendLine($"resolution={(highResGpu ? "2.5" : "1.875")}");
-        sb.AppendLine($"upscale={(useDlss ? "dlss_native" : "auto")}");
+        sb.AppendLine($"resolution={(light ? "1.25" : highResGpu ? "2.5" : "1.875")}");
+        sb.AppendLine($"upscale={(useDlss ? light ? "dlss_quality" : "dlss_native" : light ? "fsr3_quality" : "auto")}");
         sb.AppendLine("dlss_preset=auto");
         sb.AppendLine("upscale_mip_bias=auto");
         sb.AppendLine("upscale_sharpness=0.1");
         sb.AppendLine("anisotropy=16");
         sb.AppendLine("shadows=1");
-        sb.AppendLine("shadow_soften=1");
+        sb.AppendLine("shadow_soften=0");
         sb.AppendLine("vsync=1");
         sb.AppendLine("low_latency=1");
         sb.AppendLine("cloud_quality=0");
-        sb.AppendLine("tonemap=gt7");
-        sb.AppendLine("bloom_mode=physical");
+        sb.AppendLine("tonemap=native");
+        sb.AppendLine("bloom_mode=native");
         sb.AppendLine("contact_shadows=1");
-        sb.AppendLine("env_shading=1");
-        sb.AppendLine("gtao=1");
-        sb.AppendLine("water_caustics=1");
-        sb.AppendLine("ssgi=1");
-        sb.AppendLine("ssr=1");
+        sb.AppendLine("env_shading=0");
+        sb.AppendLine("gtao=0");
+        sb.AppendLine("sun_shafts=1");
+        sb.AppendLine("water_caustics=0");
+        sb.AppendLine("ssgi=0");
+        sb.AppendLine("ssr=0");
         sb.AppendLine();
         sb.AppendLine("[Performance]");
         sb.AppendLine($"fps_limit={targetFps}");

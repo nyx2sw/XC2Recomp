@@ -7,12 +7,18 @@ public sealed class LauncherConfig
 {
     public string? InstallPath { get; set; }
     public string Preset { get; set; } = "120_1440_dlaa";
+    public string Language { get; set; } = "auto"; // auto (the one of Windows) | pt | en | es | fr | de | it | ja
+    public bool PresetChosen { get; set; } = false;   // by the person; until then the first guide opens on what suits the computer
     public string AccentTheme { get; set; } = "aegis"; // aegis | pyra | mythra | torna
     public string SoundLevel { get; set; } = "low";    // off | low | med | high
     public bool MusicEnabled { get; set; } = true;
     public string MusicTrack { get; set; } = "m01";    // m01 | m90 | m02 | m103
+    public string MusicTrackThree { get; set; } = "title"; // title | future | yzana | maktha
+    public string? SetupThreeFile { get; set; }        // an installation of Xenoblade 3 not finished yet, to go on with
+    public string? SetupThreeTarget { get; set; }
     public int CustomXc2Fps { get; set; } = 120;       // 60 | 90 | 120 | 144 | 165 | 240
-    public bool Custom4kSelectiveScale { get; set; } = false;
+    public string Xc2Distance { get; set; } = "auto"; // auto (long on a strong card) | original | long | max: grass, plants and scenery of Xenoblade 2
+    public static readonly string[] Xc2Distances = ["auto", "original", "long", "max"];
     public bool MinimizeOnLaunch { get; set; } = false;
     public bool CloseAfterLaunch { get; set; } = false;
     public bool AutoCheckUpdates { get; set; } = true;
@@ -67,35 +73,38 @@ public static class LaunchPresets
 {
     public static readonly LaunchPreset[] All =
     [
-        new("120_4k_dlss_qual", "4K DLSS 4.5 Qualidade · 120 FPS", "1440p → 4K · 120 FPS",
-            "Renderiza em 1440p e reconstrói direto em 4K com DLSS 4.5 (ou FSR 3.1), sem blit bilinear: máxima nitidez a +100 FPS.",
+        new("120_4k_dlss_qual", "4K DLSS · 120 FPS", "1440p → 4K · 120 FPS",
+            "A imagem mais nítida em telas 4K.",
             "2.5", "dlss_quality", 120, false, "Máxima Nitidez"),
         new("120_1440_dlaa", "1440p DLAA · 120 FPS", "1440p · 120 FPS",
-            "Anti-aliasing DLAA em 1440p com foco em taxa máxima de quadros.",
+            "Nítida e fluida. Para placas fortes.",
             "2.5", "dlss_native", 120, false, "Recomendado"),
-        new("120_1440_dlss_qual", "1440p DLSS 4.5 Qualidade · 120 FPS", "960p → 1440p · 120 FPS",
-            "Renderiza em 960p e reconstrói direto em 1440p com DLSS 4.5 (ou FSR 3.1): folga ampla de GPU e +100 FPS em mundo aberto.",
+        new("120_1440_dlss_qual", "1440p DLSS · 120 FPS", "960p → 1440p · 120 FPS",
+            "Quase a mesma imagem, com mais folga.",
             "1.6667", "dlss_quality", 120, false, "1440p Fluido"),
-        new("60_1440_dlss_qual", "1440p DLSS 4.5 Qualidade · 60 FPS", "960p → 1440p · 60 FPS",
-            "Renderiza em 960p e reconstrói em 1440p a 60 FPS com alta margem de GPU e temperatura reduzida.",
+        new("60_1440_dlss_qual", "1440p DLSS · 60 FPS", "960p → 1440p · 60 FPS",
+            "Leve e silencioso em telas 1440p.",
             "1.6667", "dlss_quality", 60, false, "Leve 1440p"),
         new("60_1440_dlaa", "1440p DLAA · 60 FPS", "1440p · 60 FPS",
-            "1440p nativo com DLAA a 60 quadros constantes.",
+            "Nítida, com FPS constante.",
             "2.5", "dlss_native", 60, false, "Estável"),
-        new("60_4k_dlaa", "4K DLAA Nativo · 60 FPS", "4K · 60 FPS",
-            "Resolução 4K 1:1 nativa com DLAA e máximo detalhe visual.",
+        new("60_4k_dlaa", "4K DLAA · 60 FPS", "4K · 60 FPS",
+            "O máximo de detalhe. Pede uma placa muito forte.",
             "3.75", "dlss_native", 60, false, "Ultra 4K"),
         new("120_1080_dlaa", "1080p DLAA · 120 FPS", "1080p · 120 FPS",
-            "1080p com DLAA focado em alta fluidez.",
+            "Fluida em telas 1080p.",
             "1.875", "dlss_native", 120, false, "Desempenho"),
         new("60_1080_dlaa", "1080p DLAA · 60 FPS", "1080p · 60 FPS",
-            "1080p nativo com limite clássico de 60 FPS.",
+            "Para placas intermediárias.",
             "1.875", "dlss_native", 60, false, "Leve"),
+        new("60_1080_qual", "1080p DLSS · 60 FPS", "720p → 1080p · 60 FPS",
+            "Para placas simples ou antigas.",
+            "1.25", "dlss_quality", 60, false, "Placas simples"),
         new("original", "Original", "Original · Switch 2",
-            "Configurações originais do jogo no Nintendo Switch 2 (escala 1×, DLSS/DRS nativo do jogo, 60 FPS e filtros padrão do console).",
+            "A mesma imagem e o mesmo ritmo do console.",
             "1", "auto", 60, false, "Switch 2"),
         new("custom", "Personalizado", "Personalizado",
-            "Usa exatamente os ajustes definidos em Configurações.",
+            "Os seus ajustes.",
             "", "", 0, false, "Manual")
     ];
 

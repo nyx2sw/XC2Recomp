@@ -128,9 +128,9 @@ public sealed class GameAudio
         return (File.ReadAllBytes(cached), "audio/wav");
     }
 
-    public void WarmupAsync(string preferredBgmId)
+    public Task WarmupAsync(string preferredBgmId)
     {
-        _ = Task.Run(() =>
+        return Task.Run(() =>
         {
             try
             {
@@ -186,7 +186,26 @@ public sealed class GameAudio
             throw new InvalidDataException($"Unexpected Switch Opus data tag 0x{dtag:X8}");
         int dsz = (int)BinaryPrimitives.ReadUInt32LittleEndian(nop.AsSpan(dpos + 4, 4));
 
-        using var ms = new MemoryStream(nop.Length);
+        // Read all packets
+        var packets = new List<ArraySegment<byte>>(8192);
+        int pos = dpos + 8;
+        int end = Math.Min(nop.Length, pos + dsz);
+        while (pos + 8 <= end)
+        {
+            int psz = (int)BinaryPrimitives.ReadUInt32BigEndian(nop.AsSpan(pos, 4));
+            pos += 8; // skip size + finalRange
+            if (psz <= 0 || pos + psz > end) break;
+            packets.Add(new ArraySegment<byte>(nop, pos, psz));
+            pos += psz;
+        }
+
+        return OpusToOgg(packets, channels, sampleRate, preSkip, nsamp);
+    }
+
+    /// <summary>Opus packets as they are, inside an Ogg file.</summary>
+    public static byte[] OpusToOgg(List<ArraySegment<byte>> packets, byte channels, uint sampleRate, ushort preSkip, uint nsamp)
+    {
+        using var ms = new MemoryStream(packets.Sum(p => p.Count) + 65536);
         const uint serial = 0x58433201u; // "XC2\x01"
 
         // Page 0: OpusHead (BOS = 0x02)
@@ -208,19 +227,6 @@ public sealed class GameAudio
         Buffer.BlockCopy(vendor, 0, opusTags, 12, vendor.Length);
         BinaryPrimitives.WriteInt32LittleEndian(opusTags.AsSpan(12 + vendor.Length, 4), 0);
         WriteOggPage(ms, [opusTags], 0, serial, 1, 0x00);
-
-        // Read all packets
-        var packets = new List<ArraySegment<byte>>(8192);
-        int pos = dpos + 8;
-        int end = Math.Min(nop.Length, pos + dsz);
-        while (pos + 8 <= end)
-        {
-            int psz = (int)BinaryPrimitives.ReadUInt32BigEndian(nop.AsSpan(pos, 4));
-            pos += 8; // skip size + finalRange
-            if (psz <= 0 || pos + psz > end) break;
-            packets.Add(new ArraySegment<byte>(nop, pos, psz));
-            pos += psz;
-        }
 
         uint seq = 2;
         long granule = 0;

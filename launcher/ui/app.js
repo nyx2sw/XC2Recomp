@@ -1,5 +1,5 @@
 /* =========================================================================
-   Xenoblade Chronicles 2: PC Edition Launcher — Frontend Controller
+   Xenoblade Chronicles 2: PC Edition Launcher
    - Communicates with .NET 10 WinHost via chrome.webview.postMessage
    - Sample-exact Web Audio BGM loop engine (from romfs/stream/bgm/*.nop)
    - Silent, calm UI interactions (no intrusive generic click/selection beeps)
@@ -25,6 +25,8 @@ const state = {
   setupProgress: null,
   dlss: { running: false },
   dlssProgress: null,
+  unburger: { running: false },
+  unburgerProgress: null,
   shaderBuild: { running: false },
   shaderProgress: null,
   updater: { currentVersion: '0.2.0', checking: false, applying: false, result: null },
@@ -38,15 +40,12 @@ const state = {
   playingStartMs: 0,
   onboarding: {
     open: false,
-    step: 0,
+    pane: 'install',
     forceNupView: false,
     simulateMissing: false,
+    simulateFresh: false,
     autoOpenedOnce: false,
     padTestLock: false
-  },
-  tour: {
-    open: false,
-    step: 0
   }
 };
 
@@ -64,7 +63,7 @@ function fmtBytes(b) {
 }
 
 function fmtGold(g) {
-  return Number(g || 0).toLocaleString('pt-BR') + ' G';
+  return Number(g || 0).toLocaleString(I18N.locale) + ' G';
 }
 
 function post(obj) {
@@ -77,61 +76,13 @@ function cmd(c, extra = {}) {
   post({ t: 'cmd', c, ...extra });
 }
 
-// ==================== Window Scaling (1280x800 composed canvas) ====================
-let winScale = 1;
-function fitWindow() {
-  const win = $('win');
-  const sx = window.innerWidth / 1280;
-  const sy = window.innerHeight / 800;
-  winScale = Math.min(sx, sy);
-  win.style.transform = `scale(${winScale})`;
-}
-window.addEventListener('resize', fitWindow);
-fitWindow();
-
-// ==================== Delicate Alrest Ether Motes ====================
-(function initEtherParticles() {
-  const cv = $('etherCanvas');
-  const ctx = cv.getContext('2d');
-  const motes = Array.from({ length: 22 }, () => ({
-    x: Math.random() * 1280,
-    y: Math.random() * 800,
-    r: 0.9 + Math.random() * 1.9,
-    vy: 0.12 + Math.random() * 0.22,
-    vx: (Math.random() - 0.5) * 0.14,
-    phase: Math.random() * Math.PI * 2
-  }));
-
-  function tick() {
-    ctx.clearRect(0, 0, 1280, 800);
-    const rgb = getComputedStyle(document.documentElement).getPropertyValue('--acc-rgb').trim() || '143, 233, 255';
-    for (const m of motes) {
-      m.y -= m.vy;
-      m.x += m.vx + Math.sin(m.phase) * 0.10;
-      m.phase += 0.012;
-      if (m.y < -10) { m.y = 810; m.x = Math.random() * 1280; }
-      if (m.x < -10) m.x = 1290;
-      if (m.x > 1290) m.x = -10;
-      const alpha = 0.10 + 0.18 * (0.5 + 0.5 * Math.sin(m.phase));
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
-      ctx.fill();
-    }
-    requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-})();
+const icon = (id) => `<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
 
 // ==================== Web Audio Engine (BGM + Subtle Native XC2 UI SFX) ====================
 const AudioEngine = (() => {
   let ctx = null;
-  let bgmGain = null;
-  let bgmSource = null;
-  let currentTrackId = null;
-  let bgmLoading = false;
+  let music = null;
   let sfxWarmed = false;
-  const bgmCache = new Map();
   const sfxCache = new Map();
   const sfxInFlight = new Map();
   const sfxMissing = new Set();
@@ -140,9 +91,7 @@ const AudioEngine = (() => {
   function ensureCtx() {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
-      bgmGain = ctx.createGain();
-      bgmGain.gain.value = 0;
-      bgmGain.connect(ctx.destination);
+      music = Music(ctx);
     }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
@@ -231,81 +180,28 @@ const AudioEngine = (() => {
     sfxWarmed = false;
   }
 
-  function stopBgm(fadeSec = 0.45) {
-    if (!bgmSource || !ctx || !bgmGain) return;
-    const oldSrc = bgmSource;
-    bgmSource = null;
-    try {
-      const now = ctx.currentTime;
-      bgmGain.gain.cancelScheduledValues(now);
-      bgmGain.gain.setValueAtTime(bgmGain.gain.value, now);
-      bgmGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
-      setTimeout(() => { try { oldSrc.stop(); } catch {} }, fadeSec * 1000 + 60);
-    } catch { try { oldSrc.stop(); } catch {} }
+  // Each title plays its own piece on its own screens; the shelf is silent
+  function wanted() {
+    const three = state.musicThree, s = state.config ? { on: state.config.musicEnabled, level: state.config.soundLevel } : three;
+    if (!s?.on || s.level === 'off' || state.playing.running || document.body.classList.contains('in-game')) return null;
+    const volume = levelGain(s.level) * 0.52;
+    if (document.body.classList.contains('tr-open')) {
+      const t = document.body.dataset.game === 'xc3' && (three?.tracks.find(x => x.id === three.track) || three?.tracks[0]);
+      return t ? { url: `/media/bgm3/${t.id}.ogg`, volume: volume * t.gain, end: t.loopEndSec, tail: t.tail } : null;
+    }
+    if (!state.config) return null;
+    const id = state.config.musicTrack || 'm01', t = state.bgmTracks.find(x => x.id === id);
+    return { url: `/media/bgm/${id}.ogg`, volume, start: t?.loopStartSec, end: t?.loopEndSec };
+  }
+  function stopBgm(fade) { music?.stop(fade); }
+  function syncBgm() {
+    const w = wanted();
+    if (!w) { stopBgm(); return; }
+    ensureCtx();
+    music.play(w);
   }
 
-  async function syncBgm() {
-    if (!state.config) return;
-    const wantPlay = state.config.musicEnabled && state.config.soundLevel !== 'off' && !state.playing.running;
-    const trackId = state.config.musicTrack || 'm01';
-    const targetVol = levelGain(state.config.soundLevel) * 0.52;
-
-    if (!wantPlay) {
-      stopBgm(0.45);
-      currentTrackId = null;
-      return;
-    }
-
-    if (bgmSource && currentTrackId === trackId && ctx && bgmGain) {
-      const now = ctx.currentTime;
-      bgmGain.gain.cancelScheduledValues(now);
-      bgmGain.gain.setValueAtTime(bgmGain.gain.value, now);
-      bgmGain.gain.linearRampToValueAtTime(targetVol, now + 0.35);
-      return;
-    }
-
-    if (bgmLoading) return;
-    bgmLoading = true;
-    try {
-      const ac = ensureCtx();
-      let buf = bgmCache.get(trackId);
-      if (!buf) {
-        const res = await fetch(`/media/bgm/${trackId}.ogg`);
-        if (!res.ok) { bgmLoading = false; return; }
-        const arr = await res.arrayBuffer();
-        buf = await ac.decodeAudioData(arr);
-        bgmCache.set(trackId, buf);
-      }
-
-      if (!state.config.musicEnabled || state.config.soundLevel === 'off' || state.playing.running) {
-        bgmLoading = false;
-        return;
-      }
-
-      stopBgm(0.25);
-      const src = ac.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-
-      const meta = state.bgmTracks.find(t => t.id === trackId);
-      if (meta && meta.loopEndSec > meta.loopStartSec && meta.loopEndSec <= buf.duration + 0.1) {
-        src.loopStart = meta.loopStartSec;
-        src.loopEnd = Math.min(meta.loopEndSec, buf.duration);
-      }
-
-      src.connect(bgmGain);
-      const now = ac.currentTime;
-      bgmGain.gain.cancelScheduledValues(now);
-      bgmGain.gain.setValueAtTime(0.0001, now);
-      bgmGain.gain.linearRampToValueAtTime(targetVol, now + 0.9);
-      src.start(0);
-      bgmSource = src;
-      currentTrackId = trackId;
-    } catch {}
-    bgmLoading = false;
-  }
-
-  return { syncBgm, stopBgm, playSfx, warmupSfx, resetMediaCache };
+  return { syncBgm, stopBgm, playSfx, warmupSfx, resetMediaCache, get playing() { return music?.playing || ''; } };
 })();
 
 let lastMediaRomfs = false;
@@ -313,31 +209,12 @@ function refreshRuntimeMedia() {
   const v = Date.now();
   AudioEngine.resetMediaCache();
 
-  // Refresh CSS background layers so freshly extracted art appears without restarting the launcher
-  let st = $('mediaBustStyle');
-  if (!st) {
-    st = document.createElement('style');
-    st.id = 'mediaBustStyle';
-    document.head.appendChild(st);
-  }
-  st.textContent = `
-    .backdrop-img.home-art, .backdrop-img.playing-art, .backdrop-img.ob-art {
-      background-image: url('/media/art/keyart_bg.png?v=${v}') !important;
-    }
-    html[data-theme="torna"] .backdrop-img.home-art, html[data-theme="torna"] .backdrop-img.ob-art {
-      background-image: url('/media/art/torna_bg.png?v=${v}'), url('/media/art/keyart_bg.png?v=${v}') !important;
-    }
-    .backdrop-img.menu-art {
-      background-image: url('/media/art/menu_bg.png?v=${v}') !important;
-    }
-  `;
-
   document.querySelectorAll('img').forEach(img => {
     const raw = img.getAttribute('src') || '';
     if (!raw.startsWith('/media/art/') && !raw.startsWith('/media/icon/')) return;
     const base = raw.split('?')[0];
     img.style.display = '';
-    img.parentElement?.classList.remove('logo-missing', 'crystal-fallback');
+    img.parentElement?.classList.remove('logo-missing');
     img.setAttribute('src', `${base}?v=${v}`);
   });
 
@@ -385,131 +262,117 @@ function detectEmulatorName(dirPath) {
   return 'Emulador';
 }
 
-function closePresetMenu() {
-  $('presetPicker')?.classList.remove('open');
-}
 
-function closeHelpMenu() {
-  $('helpAnchor')?.classList.remove('open');
-}
-
-// ==================== Custom XC2 Dropdowns (replaces native OS select) ====================
-const XCSelect = (() => {
-  const map = new Map();
-  let activeSelect = null;
-
-  function syncButton(sel) {
-    const btn = map.get(sel);
-    if (!btn) return;
-    const opt = sel.options[sel.selectedIndex];
-    btn.querySelector('.xc-select-text').textContent = opt ? opt.textContent : '';
+// ==================== The list a select opens, the same for every screen ====================
+const Menu = (() => {
+  const box = $('menu');
+  let anchor = null, pick = null, at = -1;
+  const items = () => [...box.children];
+  function mark(i) {
+    const all = items();
+    if (!all.length) return;
+    at = (i + all.length) % all.length;
+    all.forEach((b, k) => b.classList.toggle('at', k === at));
+    all[at].scrollIntoView({ block: 'nearest' });
   }
-
   function close() {
-    const portal = $('xcSelectPortal');
-    if (portal) portal.classList.remove('open', 'up');
-    if (activeSelect) {
-      map.get(activeSelect)?.classList.remove('open');
-      activeSelect = null;
-    }
+    if (!anchor) return;
+    anchor.classList.remove('open');
+    anchor.setAttribute('aria-expanded', 'false');
+    anchor = pick = null;
+    box.hidden = true;
   }
-
-  function open(sel) {
-    const portal = $('xcSelectPortal');
-    const btn = map.get(sel);
-    if (!portal || !btn) return;
-
-    if (activeSelect === sel) { close(); return; }
+  // list: { text, sub, on, raw }. The box is lined up with the right edge of what opened it.
+  function open(el, list, done) {
+    if (anchor === el) { close(); return; }
     close();
-    closePresetMenu();
-    activeSelect = sel;
-    btn.classList.add('open');
-
-    portal.innerHTML = [...sel.options].map((o, idx) => `
-      <button class="xc-dd-opt ${o.value === sel.value ? 'on' : ''}" data-idx="${idx}" type="button">
-        <span class="xc-dd-gem"></span>
-        <span>${esc(o.textContent)}</span>
-      </button>
-    `).join('');
-
-    portal.querySelectorAll('.xc-dd-opt').forEach(item => {
-      item.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const opt = sel.options[Number(item.dataset.idx)];
-        if (opt) {
-          sel.value = opt.value;
-          syncButton(sel);
-          sel.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        close();
-      });
-    });
-
-    // Compute coordinates inside the 1280x800 .win coordinate space
-    const winRect = $('win').getBoundingClientRect();
-    const r = btn.getBoundingClientRect();
-    const k = winScale || 1;
-    const left = (r.left - winRect.left) / k;
-    const top = (r.top - winRect.top) / k;
-    const width = r.width / k;
-    const height = r.height / k;
-
-    portal.style.width = `${Math.max(width, 220)}px`;
-    portal.style.left = `${Math.min(left, 1280 - Math.max(width, 220) - 20)}px`;
-
-    // Measure actual menu height to decide smart upward vs downward placement
-    const itemCount = sel.options.length;
-    const estHeight = Math.min(290, itemCount * 38 + 16);
-    const spaceBelow = 800 - (top + height) - 18;
-    const spaceAbove = top - 72;
-
-    if (spaceBelow < estHeight && spaceAbove > spaceBelow) {
-      portal.classList.add('up');
-      portal.style.top = 'auto';
-      portal.style.bottom = `${800 - top + 6}px`;
-    } else {
-      portal.classList.remove('up');
-      portal.style.bottom = 'auto';
-      portal.style.top = `${top + height + 6}px`;
-    }
-
-    portal.classList.add('open');
-    const selectedItem = portal.querySelector('.xc-dd-opt.on');
-    if (selectedItem) selectedItem.scrollIntoView({ block: 'nearest' });
+    if (!list.length) return;
+    anchor = el; pick = done;
+    el.classList.add('open');
+    el.setAttribute('aria-expanded', 'true');
+    box.innerHTML = list.map((o, i) =>
+      `<button type="button" role="option" tabindex="-1" aria-selected="${!!o.on}" data-i="${i}">${o.on ? icon('i-check') : ''}<span${o.raw ? ' data-raw' : ''}>${esc(o.text)}</span>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('');
+    box.hidden = false;
+    const r = (el.querySelector('.select') || el).getBoundingClientRect(), rem = parseFloat(getComputedStyle(document.documentElement).fontSize), gap = rem / 4;
+    box.style.maxHeight = '';
+    const below = innerHeight - r.bottom - gap - rem, above = r.top - gap - rem, high = box.offsetHeight;
+    const up = high > below && above > below;
+    box.style.maxHeight = Math.min(up ? above : below, 31 * rem) + 'px';
+    box.style.minWidth = Math.max(r.width, 11 * rem) + 'px';
+    const left = r.left > innerWidth - 16 * rem && r.left < innerWidth / 2 ? r.left : r.right - box.offsetWidth;
+    box.style.left = Math.max(rem, left) + 'px';
+    box.style.top = (up ? r.top - gap - box.offsetHeight : r.bottom + gap) + 'px';
+    mark(Math.max(0, list.findIndex(o => o.on)));
   }
-
-  function enhanceAll() {
-    document.querySelectorAll('.opt-ctrl select').forEach(sel => {
-      if (map.has(sel)) { syncButton(sel); return; }
-      sel.classList.add('xc-native-select');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'xc-select-btn';
-      btn.setAttribute('data-f', '');
-      btn.innerHTML = `
-        <span class="xc-select-text"></span>
-        <svg class="xc-select-icon" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M2.6 4.4L6 7.8L9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      `;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        open(sel);
-      });
-      sel.insertAdjacentElement('afterend', btn);
-      map.set(sel, btn);
-      syncButton(sel);
-    });
-  }
-
-  function syncAll() {
-    map.forEach((_, sel) => syncButton(sel));
-  }
-
-  return { enhanceAll, syncAll, syncButton, open, close, isOpen: () => !!activeSelect };
+  function choose(i = at) { const f = pick; close(); f?.(i); }
+  box.addEventListener('pointermove', e => { const b = e.target.closest('button'); if (b) mark(+b.dataset.i); });
+  box.addEventListener('click', e => { const b = e.target.closest('button'); e.stopPropagation(); if (b) choose(+b.dataset.i); });
+  window.addEventListener('pointerdown', e => { if (anchor && !box.contains(e.target) && !anchor.contains(e.target)) close(); }, true);
+  window.addEventListener('scroll', e => { if (e.target !== box) close(); }, true);
+  window.addEventListener('resize', close);
+  window.addEventListener('blur', close);
+  window.addEventListener('keydown', e => {
+    if (!anchor) return;
+    const go = { ArrowDown: () => mark(at + 1), ArrowUp: () => mark(at - 1), Home: () => mark(0), End: () => mark(-1), Enter: () => choose(), ' ': () => choose(), Escape: close, Tab: close, Backspace: close }[e.key];
+    if (go) { e.preventDefault(); go(); }
+    e.stopImmediatePropagation();
+  }, true);
+  return { open, close, step: d => mark(at + d), choose, isOpen: () => !!anchor };
 })();
 
+// A <select> or a switch keeps the value; what is seen is the value between the two arrows of the game's own menus.
+// An arrow takes the next one, the value itself opens the whole list.
+const XCSelect = (() => {
+  const map = new Map();
+  const isSwitch = el => el.type === 'checkbox';
+  function syncButton(el) {
+    const v = map.get(el);
+    if (!v) return;
+    v.querySelector('.select span').textContent = isSwitch(el) ? (el.checked ? 'Ligado' : 'Desligado') : el.options[el.selectedIndex]?.textContent ?? '';
+    const list = isSwitch(el) ? 2 : el.options.length, at = isSwitch(el) ? +el.checked : el.selectedIndex;
+    v.firstElementChild.disabled = at <= 0; v.lastElementChild.disabled = at >= list - 1;
+  }
+  function put(el, i) {
+    if (isSwitch(el)) { if (el.checked === !!i) return; el.checked = !!i; }
+    else { if (i < 0 || i >= el.options.length || i === el.selectedIndex) return; el.selectedIndex = i; }
+    syncButton(el);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const step = (el, d) => put(el, (isSwitch(el) ? +el.checked : el.selectedIndex) + d);
+  function open(el) {
+    const v = map.get(el);
+    if (!v) return;
+    if (isSwitch(el)) { put(el, +!el.checked); return; }
+    Menu.open(v.querySelector('.select'), [...el.options].map(o => ({ text: o.textContent, on: o.selected })), i => put(el, i));
+  }
+  function enhanceAll() {
+    document.querySelectorAll('.opt-ctrl select, .opt-ctrl .switch input').forEach(el => {
+      if (map.has(el)) { syncButton(el); return; }
+      const v = document.createElement('span'), arrow = d => `<button type="button" class="arw" tabindex="-1" data-step="${d}" aria-label="${d < 0 ? 'Valor anterior' : 'Próximo valor'}">${icon('i-arw')}</button>`;
+      v.className = 'val';
+      v.innerHTML = arrow(-1) + `<button type="button" class="select" data-f ${isSwitch(el) ? 'role="switch"' : 'aria-haspopup="listbox"'}><span></span></button>` + arrow(1);
+      v.addEventListener('click', e => { const b = e.target.closest('button'); if (b?.dataset.step) step(el, +b.dataset.step); else if (b) open(el); });
+      v.source = el;
+      const from = el.closest('.switch') || el;
+      el.removeAttribute('data-f');
+      from.insertAdjacentElement('afterend', v);
+      map.set(el, v);
+      syncButton(el);
+    });
+  }
+  return { enhanceAll, syncAll: () => map.forEach((_, el) => syncButton(el)), syncButton, open, close: Menu.close, stepAt: (node, d) => { const v = node?.closest?.('.val'); if (!v) return false; step(v.source, d); return true; } };
+})();
 XCSelect.enhanceAll();
+
+// The explanation of a setting is read at the foot of the page, one at a time
+function guide(el) {
+  const row = el?.closest?.('#settingsBody .opt-row'), out = $('settingsHint');
+  const text = row?.querySelector('.hint')?.textContent.trim();
+  if (text) { out.dataset.raw = ''; out.textContent = text; }
+  else { delete out.dataset.raw; out.textContent = ''; }
+}
+$('settingsBody').addEventListener('pointerover', e => guide(e.target));
+$('settingsBody').addEventListener('focusin', e => guide(e.target));
 
 // ==================== Navigation ====================
 function goScreen(name) {
@@ -522,7 +385,7 @@ function goScreen(name) {
     if (name === 'home') {
       name = 'playing';
     } else if (name === 'saves' || name === 'mods') {
-      showToast('Feche o jogo para alterar saves ou mods. Configurações podem ser ajustadas ao vivo!');
+      showToast('Feche o jogo para mexer em saves ou mods.');
       return;
     } else if (name !== 'playing' && name !== 'settings') {
       name = 'playing';
@@ -530,23 +393,30 @@ function goScreen(name) {
   }
   const changed = state.screen !== name;
   state.screen = name;
-  closePresetMenu();
-  closeHelpMenu();
   XCSelect.close();
   if (changed && name !== 'playing') AudioEngine.playSfx('open', 0.72);
 
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.dataset.screen === name));
-  document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('on', t.dataset.nav === (name === 'playing' ? 'home' : name)));
-  $('topbar')?.classList.toggle('solid', name !== 'home');
+  document.querySelectorAll('#mainNav button').forEach(t => t.classList.toggle('on', t.dataset.nav === (name === 'playing' ? 'home' : name)));
+  showPage();
+  guide(null);
 
   if (name === 'saves') cmd('saves.list');
   if (name === 'mods') cmd('mods.list');
   if (name === 'settings') {
     cmd('ini.refresh');
-    if (state.subtab === 'steam') cmd('steam.list');
+    if (state.subtab === 'launcher') cmd('steam.list');
     if (state.subtab === 'system') cmd('system.logs');
   }
   clearFocus();
+}
+
+// The stage behind the menus: in the open on the first screen, veiled in Alrest's blue behind a page
+function showPage() {
+  const on = state.onboarding.open || !['home', 'playing'].includes(state.screen);
+  $('win').dataset.screen = state.onboarding.open ? 'onboarding' : state.screen;
+  document.body.dataset.page = on ? 'page' : 'home';
+  if (!document.body.classList.contains('tr-open')) Palco.page(on);
 }
 
 function goSettingsSubtab(stab) {
@@ -554,10 +424,13 @@ function goSettingsSubtab(stab) {
   state.subtab = stab;
   XCSelect.close();
   if (changed) AudioEngine.playSfx('cursor', 0.75);
-  document.querySelectorAll('.stab').forEach(b => b.classList.toggle('on', b.dataset.stab === stab));
+  document.querySelectorAll('[data-stab]').forEach(b => b.classList.toggle('on', b.dataset.stab === stab));
   document.querySelectorAll('.spane').forEach(p => p.classList.toggle('on', p.dataset.spane === stab));
-  $('settingsFooter')?.classList.toggle('hidden', stab === 'system');
-  if (stab === 'steam') cmd('steam.list');
+  $('resetSettingsBtn').classList.toggle('hidden', stab === 'system' || stab === 'launcher');
+  $('win').dataset.sub = stab;
+  $('settingsBody').scrollTop = 0;
+  guide(null);
+  if (stab === 'launcher') cmd('steam.list');
   if (stab === 'system') cmd('system.logs');
 }
 
@@ -565,26 +438,34 @@ function goSettingsSubtab(stab) {
 window.__xc2 = {
   go: (s, sub, theme) => {
     closeOnboarding(false);
-    closeTour(false);
     if (theme) document.documentElement.dataset.theme = theme;
     goScreen(s);
     if (sub && (s === 'settings' || s === 'system')) goSettingsSubtab(sub);
   },
   theme: (t) => { document.documentElement.dataset.theme = t; },
-  openPreset: () => { $('presetPicker')?.classList.add('open'); },
   openSelect: (id) => { const el = $(id); if (el) XCSelect.open(el); },
-  openHelp: () => { closeOnboarding(false); closeTour(false); $('helpAnchor')?.classList.add('open'); },
-  openOnboarding: (step = 0, opts = {}) => {
-    closeTour(false);
-    closeHelpMenu();
+  openHelp: () => { closeOnboarding(false); $('helpBtn').click(); },
+  openOnboarding: (pane = 'install', opts = {}) => {
     state.onboarding.simulateMissing = !!opts.simulateMissing;
     state.onboarding.simulateMissingOpt = !!opts.simulateMissingOpt;
+    state.onboarding.simulateFresh = !!opts.simulateFresh;
     state.onboarding.forceNupView = !!opts.forceNupView;
-    openOnboarding(step);
+    openOnboarding(pane);
   },
-  closeOnboarding: () => closeOnboarding(false),
-  startTour: (step = 0) => { closeOnboarding(false); closeHelpMenu(); startTour(step); }
+  closeOnboarding: () => closeOnboarding(false)
 };
+
+// A click that replaces something asks for a second one
+function armed(btn) {
+  if (btn.dataset.armed === '1') { btn.dataset.armed = ''; return true; }
+  const label = btn.textContent;
+  btn.dataset.armed = '1';
+  btn.textContent = 'Confirmar?';
+  setTimeout(() => {
+    if (btn.isConnected && btn.dataset.armed === '1') { btn.dataset.armed = ''; btn.textContent = label; }
+  }, 4000);
+  return false;
+}
 
 // ==================== Render Functions ====================
 function renderAll() {
@@ -596,90 +477,53 @@ function renderAll() {
   renderSettings();
   renderSystem();
   if (state.onboarding.open) renderOnboarding();
-  if (state.tour.open) positionTourStep();
   AudioEngine.syncBgm();
 }
 
 function renderChrome() {
   if (!state.config) return;
-  document.documentElement.dataset.theme = state.config.accentTheme || 'aegis';
+  document.documentElement.dataset.theme = state.config.accentTheme === 'torna' ? 'torna' : 'aegis';
   const muted = state.config.soundLevel === 'off' || !state.config.musicEnabled || state.playing.running;
-  const track = state.bgmTracks.find(t => t.id === (state.config.musicTrack || 'm01'));
-  const trackName = track ? track.title : 'Trilha do jogo';
-
   const btn = $('musicBtn');
-  btn.classList.toggle('muted', muted);
-  btn.title = muted ? `Música pausada · Clique para tocar (${trackName})` : `${trackName} · Clique para silenciar`;
+  $('musicIcon').setAttribute('href', muted ? '#i-mute' : '#i-sound');
+  btn.title = muted ? 'Ligar a música' : 'Silenciar a música';
+  btn.setAttribute('aria-label', btn.title);
 
-  const whisper = $('homeTrackWhisper');
-  if (whisper) {
-    whisper.classList.toggle('muted', muted);
-    $('npTrackTitle').textContent = trackName;
-  }
-
-  const upBtn = $('topbarUpdateBtn');
-  const upRes = state.updater?.result;
-  if (upBtn) {
-    const showUp = !!(upRes?.hasUpdate) && !state.playing?.running;
-    upBtn.classList.toggle('hidden', !showUp);
-    if (showUp && $('topbarUpdateLabel')) {
-      $('topbarUpdateLabel').textContent = `Nova versão ${upRes.latestTag || ''}`.trim();
-    }
-  }
+  const upRes = state.updater?.result, showUp = !!upRes?.hasUpdate && !state.playing?.running;
+  $('topbarUpdateBtn').classList.toggle('hidden', !showUp);
+  if (showUp) $('topbarUpdateLabel').textContent = `Nova versão ${upRes.latestTag || ''}`.trim();
 }
+
+const partyOf = s => s.activeBladeName ? `${s.leaderName} & ${s.activeBladeName}` : s.leaderName;
+const saveLine = s => [s.regionName, partyOf(s), `Nv. ${s.leaderLevel}`, s.playTimeFormatted].filter(Boolean).join(' · ');
 
 function renderHome() {
   const save = state.saves?.activeMain;
-  const cfg = state.config;
   const plan = state.launchPlan;
 
   if (save && save.isValid) {
-    $('homeRegion').textContent = (save.regionName || 'Alrest').toUpperCase();
     $('homeLandmark').textContent = save.landmarkName;
-    const party = save.activeBladeName
-      ? `${save.leaderName} & ${save.activeBladeName}`
-      : save.leaderName;
-    $('homeMeta').textContent = `${party} · Nv. ${save.leaderLevel} · ${save.playTimeFormatted}`;
+    $('homeMeta').textContent = saveLine(save);
   } else {
-    $('homeRegion').textContent = 'ALREST';
-    $('homeLandmark').textContent = 'Nova Aventura';
-    $('homeMeta').textContent = 'Pronto para iniciar sua jornada.';
+    $('homeLandmark').textContent = 'Nova aventura';
+    $('homeMeta').textContent = 'Seu save aparece aqui depois da primeira partida.';
   }
 
   const playLabel = document.querySelector('#playBtn .play-btn-label');
   if (playLabel && state.install) {
-    playLabel.textContent = state.install.isReadyToPlay ? 'Jogar' : 'Instalar (.nup)';
+    playLabel.textContent = state.install.isReadyToPlay ? 'Jogar' : 'Instalar';
   }
 
   if (plan) {
     $('playProfileLabel').textContent = state.install && !state.install.isReadyToPlay
-      ? 'Aguardando arquivo .nup'
+      ? 'O jogo ainda não está instalado'
       : plan.profileSummary;
   }
 
-  if (state.presets && cfg) {
-    $('presetMenu').innerHTML = state.presets.map(p => `
-      <button class="preset-opt ${cfg.preset === p.id ? 'on' : ''}" data-preset="${esc(p.id)}" type="button" title="${esc(p.description)}">
-        <span class="preset-opt-main">
-          <span class="preset-opt-gem"></span>
-          <span>${esc(p.name)}</span>
-        </span>
-        <small>${esc(p.badge)}</small>
-      </button>
-    `).join('');
-
-    $('presetMenu').querySelectorAll('.preset-opt').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        closePresetMenu();
-        AudioEngine.playSfx('decide', 0.78);
-        cmd('preset.set', { id: btn.dataset.preset });
-      });
-    });
-  }
 }
 
 function renderPlaying() {
+  Palco.sleep(state.playing.running);
   $('playingProfile').textContent = state.playing.profile || 'Xenoblade Chronicles 2';
   if (state.playing.running) {
     if (!state.playingStartMs) state.playingStartMs = Date.now();
@@ -703,37 +547,16 @@ function renderSaves() {
   const active = s.activeMain;
   const snaps = s.snapshots || [];
 
-  const totalCount = snaps.length + (active && active.isValid && !snaps.some(x => x.isActiveMatch) ? 1 : 0);
-  $('savesKicker').textContent = totalCount === 1
-    ? '1 arquivo salvo na sua pasta do jogo'
-    : `${totalCount} arquivos salvos disponíveis`;
-
   if (active && active.isValid) {
-    const party = active.activeBladeName
-      ? `${active.leaderName} & ${active.activeBladeName}`
-      : active.leaderName;
-    const tornaPart = s.activeTorna ? `<span>Torna <strong>Incluído</strong></span>` : '';
-
     $('activeSaveCard').innerHTML = `
-      <div class="as-head-row">
-        <div class="as-head-info">
-          <div class="xc-eyebrow">
-            <span class="xc-diamond"></span>
-            <span>SAVE ATUAL · ${esc((active.regionName || 'Alrest').toUpperCase())}</span>
-          </div>
-          <div class="as-title">${esc(active.landmarkName)}</div>
-          <div class="as-meta">
-            <span><strong>${esc(party)}</strong> · Nv. ${active.leaderLevel}</span>
-            <span>Tempo <strong>${esc(active.playTimeFormatted)}</strong></span>
-            <span>Ouro <strong class="gold-val">${esc(fmtGold(active.gold))}</strong></span>
-            ${tornaPart}
-          </div>
+      <div class="current">
+        <h1>${esc(active.landmarkName)}</h1>
+        <p>${esc(saveLine(active))}</p>
+        <p>${esc(fmtGold(active.gold))}${s.activeTorna ? ' · Torna incluído' : ''}</p>
+        <div class="backup">
+          <input type="text" class="field" id="backupLabelInput" placeholder="Nome da cópia (opcional)">
+          <button class="btn main" id="createBackupBtn" type="button" data-f>Salvar cópia</button>
         </div>
-        <img class="as-rex-art" src="/media/art/save_rex.png" alt="" onerror="this.style.display='none'">
-      </div>
-      <div class="as-backup-row">
-        <input type="text" class="text-input" id="backupLabelInput" placeholder="Nome da cópia de segurança (opcional)">
-        <button class="xc-btn primary sm" id="createBackupBtn" data-f>Salvar cópia</button>
       </div>
     `;
     $('createBackupBtn').addEventListener('click', () => {
@@ -741,52 +564,29 @@ function renderSaves() {
       cmd('saves.backup', { label: $('backupLabelInput').value.trim() });
     });
   } else {
-    $('activeSaveCard').innerHTML = `
-      <div class="xc-eyebrow"><span class="xc-diamond"></span><span>SEM SAVE ATIVO</span></div>
-      <p class="panel-desc" style="margin-top:8px">Nenhum progresso encontrado ainda. Inicie o jogo ou importe um save ao lado.</p>
-    `;
+    $('activeSaveCard').innerHTML = `<div class="current"><h1>Nenhum save ainda</h1><p>Comece a jogar ou importe um save.</p></div>`;
   }
 
-  $('snapshotsCount').textContent = snaps.length === 1 ? '1 cópia' : `${snaps.length} cópias`;
   $('snapshotsList').innerHTML = snaps.length === 0
-    ? `<div class="xc-panel"><p class="panel-desc">Nenhuma cópia salva ainda. Use "Salvar cópia" acima para criar um ponto de retorno.</p></div>`
+    ? `<p class="empty">Nenhuma cópia ainda. Salve uma antes de um momento importante.</p>`
     : snaps.map(sn => {
         const title = cleanSaveLabel(sn.label, sn.info);
         const subParts = [sn.info.landmarkName];
-        if (sn.info.regionName && !sn.info.landmarkName.toLowerCase().startsWith(sn.info.regionName.toLowerCase())) {
-          subParts.push(sn.info.regionName);
-        }
+        if (sn.info.regionName && !sn.info.landmarkName.toLowerCase().startsWith(sn.info.regionName.toLowerCase())) subParts.push(sn.info.regionName);
         subParts.push(sn.info.summaryLine);
         return `
-          <div class="xc-item ${sn.isActiveMatch ? 'is-active' : ''}">
-            <div class="xc-item-body">
-              <div class="xc-item-title">${esc(title)}</div>
-              <div class="xc-item-sub">${esc(subParts.join(' · '))}</div>
-            </div>
-            ${sn.isActiveMatch
-              ? '<span class="xc-status">Em uso</span>'
-              : `<button class="xc-btn sm ghost" data-restore="${esc(sn.filePath)}" data-f>Restaurar</button>`}
+          <div class="row tall">
+            <div><strong>${esc(title)}</strong><span class="say">${esc(subParts.join(' · '))}</span></div>
+            <div class="opt-ctrl">${sn.isActiveMatch
+              ? '<span class="value">Em uso</span>'
+              : `<button class="btn" type="button" data-restore="${esc(sn.filePath)}" data-f>Restaurar</button>`}</div>
           </div>
         `;
       }).join('');
 
   $('snapshotsList').querySelectorAll('[data-restore]').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (btn.dataset.armed !== '1') {
-        btn.dataset.armed = '1';
-        btn.textContent = 'Confirmar?';
-        btn.classList.remove('ghost');
-        btn.classList.add('primary');
-        setTimeout(() => {
-          if (btn.isConnected && btn.dataset.armed === '1') {
-            btn.dataset.armed = '';
-            btn.textContent = 'Restaurar';
-            btn.classList.remove('primary');
-            btn.classList.add('ghost');
-          }
-        }, 4000);
-        return;
-      }
+      if (!armed(btn)) return;
       cmd('saves.restore', { path: btn.dataset.restore });
     });
   });
@@ -795,10 +595,11 @@ function renderSaves() {
   $('emulatorSavesWrap').innerHTML = emus.length === 0 ? '' :
     emus.map(d => {
       const emuName = detectEmulatorName(d);
-      return `<button class="xc-btn sm full" data-import-emu="${esc(d)}" data-f title="${esc(d)}">Importar do ${esc(emuName)}</button>`;
+      return `<button class="btn" type="button" data-import-emu="${esc(d)}" data-f title="${esc(d)}">Importar do ${esc(emuName)}</button>`;
     }).join('');
   $('emulatorSavesWrap').querySelectorAll('[data-import-emu]').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (active?.isValid && !armed(btn)) return;
       cmd('saves.restore', { path: btn.dataset.importEmu });
     });
   });
@@ -814,64 +615,81 @@ function cleanAddonTitle(addon) {
   return addon.displayName;
 }
 
-function addonArtFor(addon) {
-  const tid = String(addon.titleId || '').toLowerCase();
-  if (tid.endsWith('9001')) return { url: '/media/art/torna_bg.png', cls: 'art-torna' };
-  if (tid.endsWith('9002')) return { url: '/media/art/dlc_items.png', cls: 'art-items' };
-  if (tid.endsWith('9003')) return { url: '/media/art/dlc_quests.png', cls: 'art-quests' };
-  if (tid.endsWith('9004')) return { url: '/media/art/dlc_blades.png', cls: 'art-blades' };
-  if (tid.endsWith('9063')) return { url: '/media/art/dlc_crest.png', cls: 'art-crest' };
-  return { url: '/media/art/argentum_bg.png', cls: 'art-argentum' };
+const addonArt = { 9001: 'torna_bg', 9002: 'dlc_items', 9003: 'dlc_quests', 9004: 'dlc_blades', 9063: 'dlc_crest' };
+const addonArtFor = a => `/media/art/small_${addonArt[String(a.titleId || '').slice(-4)] || 'argentum_bg'}.png`;
+
+function packArt(id) {
+  if (!id) return `url('/media/art/small_keyart_bg.png')`;
+  const own = /^(pt[-_]?br[-_]?jp|en[-_]?unburger)$/i.test(id) ? 'dlc_blades' : /^pt[-_]?br$/i.test(id) ? 'dlc_battle' : 'argentum_bg';
+  return `url('/media/pack-thumb/${encodeURIComponent(id)}.png'), url('/media/art/small_${own}.png')`;
 }
 
-function packArtStyle(pack) {
-  if (!pack.id) return { bg: `url('/media/art/keyart_bg.png')`, cls: 'art-keyart' };
-  if (/^pt[-_]?br[-_]?jp$/i.test(pack.id)) {
-    return { bg: `url('/media/pack-thumb/${encodeURIComponent(pack.id)}.png'), url('/media/art/dlc_blades.png')`, cls: 'art-blades' };
+function renderUnburgerControls() {
+  const btn = $('unburgerDownloadBtn');
+  if (!btn) return;
+  const cancelBtn = $('unburgerCancelBtn');
+  const hint = $('unburgerHint');
+  const progWrap = $('unburgerProgInline');
+  const prog = state.unburgerProgress;
+  const running = !!state.unburger?.running;
+  const installedPack = (state.mods?.installedPacks || []).find(p => p.id.toLowerCase() === 'en-unburger');
+  const hasRomfs = !!state.install?.hasRomfs;
+  const playing = !!state.playing?.running;
+
+  if (hint) {
+    hint.textContent = !installedPack ? 'Tradução em inglês mais próxima do roteiro japonês.'
+      : installedPack.isActive ? 'Em uso. Você pode procurar uma versão mais nova.'
+      : 'Instalado. Ative na lista acima.';
   }
-  if (/^pt[-_]?br$/i.test(pack.id)) {
-    return { bg: `url('/media/pack-thumb/${encodeURIComponent(pack.id)}.png'), url('/media/art/dlc_battle.png')`, cls: 'art-battle' };
+
+  btn.textContent = installedPack ? 'Atualizar' : 'Baixar';
+  btn.classList.toggle('hidden', running);
+  btn.disabled = !hasRomfs || playing || running;
+  cancelBtn?.classList.toggle('hidden', !running);
+
+  if (progWrap) {
+    const showProg = running || (prog && !prog.isDone);
+    progWrap.classList.toggle('hidden', !showProg);
+    if (showProg && prog) {
+      $('unburgerProgFill').style.width = `${Math.max(0, Math.min(100, prog.percent || 0))}%`;
+      $('unburgerProgFill').classList.toggle('err', !!prog.isError);
+      $('unburgerProgText').textContent = `${prog.detail || prog.stage} (${Math.round(prog.percent || 0)}%)`;
+    }
   }
-  return { bg: `url('/media/pack-thumb/${encodeURIComponent(pack.id)}.png'), url('/media/art/argentum_bg.png')`, cls: 'art-argentum' };
 }
 
 function renderMods() {
   const m = state.mods;
-  if (!m) return;
+  if (!m) {
+    renderUnburgerControls();
+    return;
+  }
 
   const items = [
     {
       id: '',
-      name: 'Original do Jogo',
-      sub: 'Base original',
+      name: 'Original do jogo',
+      sub: 'Sem pacotes',
       active: !m.activeResourcePack
     },
-    ...(m.installedPacks || []).map(p => ({
-      id: p.id,
-      name: p.name,
-      sub: `${fmtBytes(p.sizeBytes)}`,
-      active: p.isActive
-    }))
+    ...(m.installedPacks || []).map(p => {
+      const subParts = [];
+      if (p.version && !/^ptbr_/i.test(p.version)) subParts.push(p.version);
+      subParts.push(fmtBytes(p.sizeBytes));
+      return {
+        id: p.id,
+        name: p.name,
+        sub: subParts.join(' · '),
+        active: p.isActive
+      };
+    })
   ];
-  $('activePackStatus').textContent = items.length === 1 ? '1 pacote' : `${items.length} pacotes`;
-
-  $('packsList').innerHTML = items.map(it => {
-    const art = packArtStyle(it);
-    return `
-      <div class="pack-card ${it.active ? 'is-active' : ''}">
-        <div class="pack-thumb ${art.cls}" style="background-image:${art.bg}"></div>
-        <div class="pack-body">
-          <div class="pack-title" title="${esc(it.name)}">${esc(it.name)}</div>
-          <div class="pack-foot">
-            <div class="pack-sub">${esc(it.sub)}</div>
-            ${it.active
-              ? '<span class="xc-status">Ativo</span>'
-              : `<button class="xc-btn sm ghost" data-pack="${esc(it.id)}" data-f>Ativar</button>`}
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
+  $('packsList').innerHTML = items.map(it => `
+    <div class="row">
+      <span class="thumb" style="background-image:${packArt(it.id).replace(/"/g, '')}"></span>
+      <div><strong>${esc(it.name)}</strong><span class="say">${esc(it.sub)}</span></div>
+      <div class="opt-ctrl">${it.active ? '<span class="value">Em uso</span>' : `<button class="btn" type="button" data-pack="${esc(it.id)}" data-f>Ativar</button>`}</div>
+    </div>`).join('');
 
   $('packsList').querySelectorAll('[data-pack]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -884,41 +702,14 @@ function renderMods() {
   const visibleAddons = (m.addons || []).filter(a =>
     a.sizeBytes > 10000 && !/Licen[çc]a Expansion Pass/i.test(a.displayName)
   );
-  // Put Torna first as featured full-width card when there is an odd count, keeping 2x2 symmetry below
-  const featureFirst = visibleAddons.length % 2 === 1;
-  $('addonsCount').textContent = visibleAddons.length > 0 ? `${visibleAddons.length} conteúdos` : '';
-  $('addonsGrid').innerHTML = visibleAddons.map((a, idx) => {
-    const art = addonArtFor(a);
-    const title = cleanAddonTitle(a);
-    const isFeatured = featureFirst && idx === 0;
-    if (isFeatured) {
-      return `
-        <div class="dlc-item featured xc-rail-band" style="--feat-art:url('${art.url}')">
-          <div class="dlc-feat-art" style="background-image:url('${art.url}')"></div>
-          <div class="dlc-content">
-            <div class="dlc-item-body">
-              <div class="xc-eyebrow"><span class="xc-diamond"></span><span>EXPANSÃO DE HISTÓRIA</span></div>
-              <strong title="${esc(title)}">${esc(title)}</strong>
-              <span>Campanha completa · 500 anos antes da história principal</span>
-            </div>
-            <div class="dlc-size">${esc(fmtBytes(a.sizeBytes))}</div>
-          </div>
-        </div>
-      `;
-    }
-    return `
-      <div class="dlc-item">
-        <div class="dlc-thumb ${art.cls}" style="background-image:url('${art.url}')"></div>
-        <div class="dlc-content">
-          <div class="dlc-item-body">
-            <strong title="${esc(title)}">${esc(title)}</strong>
-            <span>${esc(a.category)}</span>
-          </div>
-          <div class="dlc-size">${esc(fmtBytes(a.sizeBytes))}</div>
-        </div>
-      </div>
-    `;
-  }).join('');
+  $('addonsGrid').innerHTML = visibleAddons.length ? visibleAddons.map(a => `
+    <div class="row">
+      <span class="thumb" style="background-image:url('${addonArtFor(a)}')"></span>
+      <div><strong>${esc(cleanAddonTitle(a))}</strong></div>
+      <span class="value">${esc(fmtBytes(a.sizeBytes))}</span>
+    </div>`).join('') : '<p class="empty">Nenhuma expansão instalada.</p>';
+
+  renderUnburgerControls();
 }
 
 function renderSettings() {
@@ -928,7 +719,7 @@ function renderSettings() {
   if (!cfg) return;
 
   $('cfgPreset').innerHTML = (state.presets || []).map(p =>
-    `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(p.badge)}</option>`
+    `<option value="${esc(p.id)}">${esc(p.name)}</option>`
   ).join('');
   $('cfgPreset').value = cfg.preset;
 
@@ -937,11 +728,13 @@ function renderSettings() {
   setSelect('iniUpscale', ini['Graphics.upscale'] || 'off');
   setSelect('iniDlssPreset', ini['Graphics.dlss_preset'] || 'auto');
   setSelect('iniResolution', ini['Graphics.resolution'] || '1');
-  const jpNames = (ini['Display.resource_pack'] || '').toLowerCase() === 'pt-br-jp';
+  const activePackId = (ini['Display.resource_pack'] || '').toLowerCase();
+  const activePackMeta = (state.mods?.installedPacks || []).find(p => p.id.toLowerCase() === activePackId);
+  const jpNames = activePackId === 'pt-br-jp' || activePackId === 'en-unburger' || !!activePackMeta?.jpNames;
   const amiiboSel = $('iniAmiibo');
   if (amiiboSel && amiiboSel.options.length >= 3) {
-    amiiboSel.options[1].textContent = jpNames ? 'Homura (Novo Estilo + Bônus)' : 'Pyra (Novo Estilo + Bônus)';
-    amiiboSel.options[2].textContent = jpNames ? 'Hikari (Novo Estilo + Bônus)' : 'Mythra (Novo Estilo + Bônus)';
+    amiiboSel.options[1].textContent = jpNames ? 'Homura' : 'Pyra';
+    amiiboSel.options[2].textContent = jpNames ? 'Hikari' : 'Mythra';
   }
   setSelect('iniAmiibo', ini['Input.amiibo'] || '0');
   setSelect('iniAnisotropy', ini['Graphics.anisotropy'] || '0');
@@ -952,13 +745,9 @@ function renderSettings() {
   setSelect('iniLanguage', ini['Display.language'] || '1');
 
   $('iniShadows').checked = (ini['Graphics.shadows'] ?? '1') !== '0';
-  $('iniVsync').checked = (ini['Graphics.vsync'] ?? '1') !== '0';
+  setSelect('iniVsync', ini['Graphics.vsync'] ?? '1');
   $('iniContactShadows').checked = (ini['Graphics.contact_shadows'] ?? '0') === '1';
-  $('iniGtao').checked = (ini['Graphics.gtao'] ?? '0') === '1';
-  $('iniEnvShading').checked = (ini['Graphics.env_shading'] ?? '0') === '1';
-  $('iniWaterCaustics').checked = (ini['Graphics.water_caustics'] ?? '0') === '1';
-  $('iniSsgi').checked = (ini['Graphics.ssgi'] ?? '0') === '1';
-  $('iniSsr').checked = (ini['Graphics.ssr'] ?? '0') === '1';
+  $('iniSunShafts').checked = (ini['Graphics.sun_shafts'] ?? '0') === '1';
   $('iniShowFps').checked = (ini['Performance.show_fps'] ?? '0') === '1';
   $('iniDocked').checked = (ini['Display.docked'] ?? '1') !== '0';
   $('iniDiscord').checked = (ini['Network.discord_presence'] ?? '1') !== '0';
@@ -968,64 +757,21 @@ function renderSettings() {
     ? liveFps
     : String(cfg.customXc2Fps ?? 120);
   setSelect('cfgCustomFps', fpsVal);
-  $('cfg4kScale').checked = !!cfg.custom4kSelectiveScale;
-  $('cfgMinimizeLaunch').checked = !!cfg.minimizeOnLaunch;
-  $('cfgCloseLaunch').checked = !!cfg.closeAfterLaunch;
+  setSelect('cfgXc2Distance', cfg.xc2Distance || 'auto');
+  setSelect('cfgOnLaunch', cfg.closeAfterLaunch ? 'close' : cfg.minimizeOnLaunch ? 'min' : 'stay');
+  fillLanguages();
   if ($('cfgAutoCheckUpdates')) $('cfgAutoCheckUpdates').checked = cfg.autoCheckUpdates !== false;
-  $('cfgMusicEnabled').checked = !!cfg.musicEnabled;
-
-  if ($('saveSettingsBtn')) {
-    $('saveSettingsBtn').textContent = state.playing.running ? 'Aplicar ao vivo no jogo' : 'Salvar alterações';
-  }
+  $('cfgTrack').innerHTML = '<option value="">Desligada</option>' + (state.bgmTracks || []).filter(t => t.available).map(t => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('');
+  setSelect('cfgTrack', cfg.musicEnabled && cfg.soundLevel !== 'off' ? cfg.musicTrack || 'm01' : '');
+  setSelect('cfgSound', cfg.soundLevel || 'low');
+  setSelect('cfgArt', cfg.accentTheme === 'torna' ? 'torna' : 'aegis');
 
   if (hw) {
-    $('fpsMonitorHint').textContent = hw.monitorRefreshHz >= 100
-      ? `Monitor ${hw.screenWidth}×${hw.screenHeight} · ${hw.monitorRefreshHz} Hz (cutscenes em 30 FPS).`
-      : `Monitor ${hw.monitorRefreshHz} Hz (cutscenes permanecem em 30 FPS).`;
+    $('fpsMonitorHint').textContent = `Seu monitor está em ${hw.monitorRefreshHz} Hz. As cenas de história seguem em 30 FPS.`;
   }
 
   const inst = state.install;
   renderDlssAndShaderControls(inst, hw);
-
-  document.querySelectorAll('[data-theme-pick]').forEach(s =>
-    s.classList.toggle('on', s.dataset.themePick === (cfg.accentTheme || 'aegis'))
-  );
-  const soundOrder = ['off', 'low', 'med', 'high'];
-  const curSoundIdx = Math.max(0, soundOrder.indexOf(cfg.soundLevel || 'low'));
-  document.querySelectorAll('[data-sound]').forEach(s => {
-    const idx = soundOrder.indexOf(s.dataset.sound);
-    s.classList.toggle('on', idx === curSoundIdx);
-    s.classList.toggle('is-lit', idx > 0 && idx <= curSoundIdx);
-  });
-
-  const isAudible = cfg.musicEnabled && cfg.soundLevel !== 'off' && !state.playing.running;
-  const noteSvg = `<svg class="track-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
-  $('bgmTrackGrid').innerHTML = (state.bgmTracks || []).map(t => {
-    const mins = Math.floor(t.durationSec / 60);
-    const secs = String(Math.floor(t.durationSec % 60)).padStart(2, '0');
-    const isSel = cfg.musicTrack === t.id;
-    return `
-      <button class="track-card ${isSel ? 'on' : ''}" data-track="${esc(t.id)}" ${t.available ? '' : 'disabled'} data-f>
-        <div class="track-lead">
-          <span class="track-ico">${noteSvg}</span>
-          <div>
-            <strong>${esc(t.title)}</strong>
-            <em>${esc(t.subtitle)}${t.durationSec > 0 ? ` · ${mins}:${secs}` : ''}</em>
-          </div>
-        </div>
-        ${isSel
-          ? `<span class="xc-status">${isAudible ? 'Tocando' : 'Selecionada'}</span>`
-          : ''}
-      </button>
-    `;
-  }).join('');
-
-  $('bgmTrackGrid').querySelectorAll('[data-track]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      AudioEngine.playSfx('decide', 0.78);
-      cmd('music.track', { id: btn.dataset.track });
-    });
-  });
 
   renderSteamAccounts();
   XCSelect.syncAll();
@@ -1041,17 +787,16 @@ function renderDlssAndShaderControls(inst, hw) {
     const hint = $('dlssLibraryHint');
     if (hint && inst) {
       if (inst.hasDlss) {
-        const ver = inst.dlssVersion ? `v${inst.dlssVersion}` : 'verificada';
-        hint.textContent = `Instalada (${ver}) · assinatura oficial NVIDIA verificada (DLSS 4.5 e DLAA ativos).`;
+        hint.textContent = inst.dlssVersion ? `Instalada · versão ${inst.dlssVersion}` : 'Instalada';
       } else {
-        hint.textContent = 'Ausente — usando AMD FSR 3.1. Clique para baixar a nvngx_dlss.dll oficial direto de github.com/NVIDIA/DLSS.';
+        hint.textContent = 'Não instalada: o jogo usa FSR. Baixe do GitHub da NVIDIA ou escolha a sua.';
       }
     }
     const dlBtn = $('dlssDownloadBtn');
     const pickBtn = $('dlssPickLocalBtn');
     const cancelBtn = $('dlssCancelBtn');
     if (dlBtn) {
-      dlBtn.textContent = inst?.hasDlss ? 'Atualizar oficial' : 'Baixar oficial';
+      dlBtn.textContent = inst?.hasDlss ? 'Atualizar' : 'Baixar';
       dlBtn.classList.toggle('hidden', dlssRun);
       dlBtn.disabled = !!state.playing?.running;
     }
@@ -1076,30 +821,19 @@ function renderDlssAndShaderControls(inst, hw) {
   const shRun = !!state.shaderBuild?.running;
   const shProg = state.shaderProgress;
   if (inst && $('shaderCacheHint')) {
-    const cnt = inst.shaderCatalogCount ? inst.shaderCatalogCount.toLocaleString('pt-BR') : null;
-    if (inst.shaderCachePrecompiled && cnt) {
-      $('shaderCacheHint').textContent = `Otimizado · ${cnt} shaders pré-compilados para sua placa de vídeo.`;
-    } else if (cnt) {
-      $('shaderCacheHint').textContent = `Catálogo pronto (${cnt} shaders) · pré-compila uma única vez na próxima abertura.`;
-    } else {
-      $('shaderCacheHint').textContent = 'Sem catálogo — gera localmente a partir dos seus arquivos do jogo para eliminar travadinhas.';
-    }
+    const cnt = inst.shaderCatalogCount ? inst.shaderCatalogCount.toLocaleString(I18N.locale) : null;
+    $('shaderCacheHint').textContent = inst.shaderCachePrecompiled && cnt ? `${cnt} shaders prontos para a sua placa.`
+      : cnt ? `${cnt} shaders serão preparados na próxima vez que o jogo abrir.`
+      : 'Preparar antes evita engasgos na primeira vez em cada lugar.';
   }
   const buildBtn = $('buildShaderCatalogBtn');
   const cancelShBtn = $('cancelShaderCatalogBtn');
-  const rebuildBtn = $('rebuildShadersBtn');
   if (buildBtn) {
-    buildBtn.textContent = inst?.shaderCatalogCount > 0 ? 'Regerar catálogo' : 'Preparar catálogo';
-    buildBtn.classList.toggle('primary', !(inst?.shaderCatalogCount > 0));
-    buildBtn.classList.toggle('ghost', !!(inst?.shaderCatalogCount > 0));
+    buildBtn.textContent = inst?.shaderCatalogCount > 0 ? 'Refazer' : 'Preparar';
     buildBtn.classList.toggle('hidden', shRun);
     buildBtn.disabled = !inst?.hasRomfs || !!state.playing?.running;
   }
   cancelShBtn?.classList.toggle('hidden', !shRun);
-  if (rebuildBtn) {
-    rebuildBtn.classList.toggle('hidden', shRun || !(inst?.shaderCatalogCount > 0));
-    rebuildBtn.disabled = !!state.playing?.running;
-  }
   const shProgWrap = $('shaderProgInline');
   if (shProgWrap) {
     const showShProg = shRun || (shProg && !shProg.isDone);
@@ -1113,39 +847,19 @@ function renderDlssAndShaderControls(inst, hw) {
 }
 
 function renderSteamAccounts() {
-  const accs = state.steam || [];
-  const wrap = $('steamAccountsArea');
-  if (accs.length === 0) {
-    wrap.innerHTML = `<p class="panel-desc">Nenhuma conta local da Steam foi detectada neste computador.</p>`;
-    return;
-  }
-  const steamRunning = accs.some(a => a.isSteamRunning);
-  wrap.innerHTML = (steamRunning
-    ? `<div class="xc-status warn">Feche a Steam antes de adicionar ou atualizar o atalho.</div>`
-    : `<div class="xc-status good">Steam fechada · pronta para configurar</div>`) +
-    accs.map(a => `
-      <div class="steam-row">
-        <div>
-          <strong>${esc(a.personaName)}</strong>
-          <div class="sub">${a.hasShortcut ? 'Presente na sua biblioteca Steam' : 'Ainda não adicionado à biblioteca'}</div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button class="xc-btn primary sm" data-steam-add="${esc(a.userId)}" data-f>${a.hasShortcut ? 'Atualizar na Steam' : 'Adicionar à Steam'}</button>
-          ${a.hasShortcut ? `<button class="xc-btn danger sm" data-steam-rem="${esc(a.userId)}" data-f>Remover</button>` : ''}
-        </div>
+  const accs = state.steam || [], wrap = $('steamAccountsArea');
+  if (!accs.length) { wrap.innerHTML = ''; return; }
+  const open = accs.some(a => a.isSteamRunning);
+  wrap.innerHTML = accs.map(a => `
+    <div class="row opt-row">
+      <div class="opt-label"><strong>${accs.length > 1 ? `Steam · ${esc(a.personaName)}` : 'Steam'}</strong><span class="hint">${open ? 'Feche a Steam para mudar o atalho.' : 'Põe o Xenoblade Chronicles 2 na sua biblioteca, com capa e ícone.'}</span></div>
+      <div class="opt-ctrl">
+        ${a.hasShortcut ? `<button class="btn" type="button" data-steam-rem="${esc(a.userId)}" data-f>Remover</button>` : ''}
+        <button class="btn" type="button" data-steam-add="${esc(a.userId)}" data-f>${a.hasShortcut ? 'Atualizar' : 'Adicionar à biblioteca'}</button>
       </div>
-    `).join('');
-
-  wrap.querySelectorAll('[data-steam-add]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      cmd('steam.add', { userId: btn.dataset.steamAdd, launchViaLauncher: true });
-    });
-  });
-  wrap.querySelectorAll('[data-steam-rem]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      cmd('steam.remove', { userId: btn.dataset.steamRem });
-    });
-  });
+    </div>`).join('');
+  wrap.querySelectorAll('[data-steam-add]').forEach(btn => btn.addEventListener('click', () => cmd('steam.add', { userId: btn.dataset.steamAdd, launchViaLauncher: true })));
+  wrap.querySelectorAll('[data-steam-rem]').forEach(btn => btn.addEventListener('click', () => cmd('steam.remove', { userId: btn.dataset.steamRem })));
 }
 
 function renderSystem() {
@@ -1154,12 +868,11 @@ function renderSystem() {
   if (inst) {
     $('sysInstallPath').textContent = inst.installDir;
     const dirs = inst.availableInstallDirs || [];
-    $('installSwitcher').innerHTML = dirs.map(d => {
-      const label = d.toLowerCase().endsWith('\\work\\test') ? 'Ambiente de Teste'
-        : d.toLowerCase().endsWith('\\games') ? 'Instalação Principal' : d;
-      const isCur = d.toLowerCase() === inst.installDir.toLowerCase();
-      return `<button class="xc-btn sm ${isCur ? 'primary' : 'ghost'}" data-switch-inst="${esc(d)}" data-f>${esc(label)}</button>`;
-    }).join('') + `<button class="xc-btn sm ghost" id="pickInstallBtn" data-f>Outra pasta…</button>`;
+    $('installSwitcher').innerHTML = dirs.filter(d => d.toLowerCase() !== inst.installDir.toLowerCase()).map(d => {
+      const low = d.toLowerCase();
+      const label = low.endsWith('\\work\\test') ? 'Usar a cópia de teste' : low.endsWith('\\games') ? 'Usar a principal' : `Usar ${d}`;
+      return `<button class="btn" type="button" data-switch-inst="${esc(d)}" title="${esc(d)}" data-f>${esc(label)}</button>`;
+    }).join('') + `<button class="btn" id="pickInstallBtn" type="button" data-f>Trocar pasta</button>`;
 
     $('installSwitcher').querySelectorAll('[data-switch-inst]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1170,27 +883,22 @@ function renderSystem() {
 
     const checks = [
       ['Executável', inst.hasExe, inst.hasExe ? 'OK' : 'Ausente'],
-      ['Código AOT', inst.hasAotDll, inst.hasAotDll ? 'OK' : 'Ausente'],
-      ['Arquivos base', inst.hasRomfs, inst.hasRomfs ? 'OK' : 'Ausente'],
+      ['Código do jogo', inst.hasAotDll, inst.hasAotDll ? 'OK' : 'Ausente'],
+      ['Arquivos', inst.hasRomfs, inst.hasRomfs ? 'OK' : 'Ausente'],
       ['Upscaling', inst.hasDlss, inst.hasDlss ? 'DLSS / DLAA' : 'FSR 3.1'],
       ['Expansões', inst.addons.length > 0, `${inst.addons.length} pacotes`],
       ['Shaders', inst.shaderCacheFiles > 0, fmtBytes(inst.shaderCacheBytes)]
     ];
-    $('integrityGrid').innerHTML = checks.map(([name, ok, tag]) => `
-      <div class="int-item">
-        <span>${esc(name)}</span>
-        <span class="xc-status ${ok ? 'good' : 'warn'}">${esc(tag)}</span>
-      </div>
-    `).join('');
+    $('integrityGrid').innerHTML = checks.map(([name, ok, tag]) => `<div><dt>${esc(name)}</dt><dd${ok ? '' : ' class="warn"'}>${esc(tag)}</dd></div>`).join('');
   }
 
   if (hw) {
-    $('hwGrid').innerHTML = `
-      <div class="hw-box"><span>GPU</span><strong>${esc(hw.gpuName.replace('NVIDIA GeForce ', ''))} (${hw.gpuVramGb} GB)</strong></div>
-      <div class="hw-box"><span>Monitor</span><strong>${hw.screenWidth}×${hw.screenHeight} · ${hw.monitorRefreshHz} Hz</strong></div>
-      <div class="hw-box"><span>RAM</span><strong>${hw.totalRamGb} GB</strong></div>
-      <div class="hw-box"><span>Disco Livre</span><strong>C: ${hw.freeCDriveGb}G · ${esc(hw.installDriveLetter)} ${hw.freeInstallDriveGb}G</strong></div>
-    `;
+    $('hwGrid').innerHTML = [
+      ['Placa de vídeo', `${hw.gpuName.replace('NVIDIA GeForce ', '')} · ${hw.gpuVramGb} GB`],
+      ['Monitor', `${hw.screenWidth} × ${hw.screenHeight} · ${hw.monitorRefreshHz} Hz`],
+      ['Memória', `${hw.totalRamGb} GB`],
+      ['Espaço livre', `${hw.installDriveLetter} ${hw.freeInstallDriveGb} GB`]
+    ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
 
   renderUpdater();
@@ -1199,7 +907,7 @@ function renderSystem() {
 }
 
 function renderUpdater() {
-  const u = state.updater || { currentVersion: '0.2.0', checking: false, applying: false, result: null };
+  const u = state.updater || { currentVersion: '', checking: false, applying: false, result: null };
   const res = u.result;
   const badge = $('updateVersionBadge');
   const desc = $('updateStatusDesc');
@@ -1212,36 +920,27 @@ function renderUpdater() {
 
   const busy = !!u.checking || !!u.applying;
   const gameRunning = !!state.playing?.running;
-  const curVer = u.currentVersion || '0.2.0';
+  const curVer = u.currentVersion || '';
 
   if (u.applying) {
-    badge.textContent = `Atualizando → ${res?.latestTag || ''}`.trim();
-    badge.className = 'xc-status warn';
+    badge.textContent = 'Atualizando…';
+    badge.className = 'value warn';
   } else if (u.checking) {
     badge.textContent = 'Verificando…';
-    badge.className = 'xc-status';
+    badge.className = 'value';
   } else if (res?.hasUpdate) {
     badge.textContent = `v${curVer} → ${res.latestTag}`;
-    badge.className = 'xc-status warn';
+    badge.className = 'value warn';
   } else {
-    badge.textContent = `v${curVer} · Atualizado`;
-    badge.className = 'xc-status good';
+    badge.textContent = `v${curVer}`;
+    badge.className = 'value';
   }
 
-  if (u.applying) {
-    desc.textContent = `Baixando e aplicando ${res?.latestTag || 'nova versão'}. Seus saves, ROM, DLCs e configurações permanecem intactos.`;
-  } else if (u.checking) {
-    desc.textContent = 'Consultando releases oficiais em github.com/nyx2sw/XC2Recomp...';
-  } else if (res?.hasUpdate) {
-    const sz = res.assetSizeBytes > 0 ? ` (${fmtBytes(res.assetSizeBytes)})` : '';
-    desc.textContent = `Nova versão ${res.latestTag} disponível${sz}. Atualiza launcher, runtime, traduções e hints AOT preservando seus arquivos do jogo e saves.`;
-  } else if (res?.error) {
-    desc.textContent = res.error;
-  } else if (res) {
-    desc.textContent = `Você já está na versão mais recente (v${curVer}).`;
-  } else {
-    desc.textContent = 'Verifique novas versões para receber correções de GPU, desempenho, traduções e melhorias automaticamente sem baixar tudo de novo.';
-  }
+  desc.textContent = u.applying ? 'Baixando. Saves, jogo e configurações não são tocados.'
+    : u.checking ? 'Procurando…'
+    : res?.hasUpdate ? `A versão ${res.latestTag} está disponível. O launcher reinicia ao terminar.`
+    : res?.error ? res.error
+    : res ? 'Você está na versão mais recente.' : 'Procure por correções e novidades.';
 
   if (notes) {
     const body = (res?.hasUpdate && res.releaseNotes) ? res.releaseNotes.trim() : '';
@@ -1252,12 +951,12 @@ function renderUpdater() {
   if (applyBtn) {
     applyBtn.classList.toggle('hidden', !(res?.hasUpdate) || !!u.applying);
     applyBtn.disabled = busy || gameRunning || !!state.setup?.running || !!state.dlss?.running || !!state.shaderBuild?.running;
-    applyBtn.textContent = res?.latestTag ? `Atualizar para ${res.latestTag}` : 'Atualizar agora';
+    applyBtn.textContent = 'Atualizar agora';
   }
   if (checkBtn) {
-    checkBtn.classList.toggle('hidden', !!u.applying);
+    checkBtn.classList.toggle('hidden', !!u.applying || !!res?.hasUpdate);
     checkBtn.disabled = busy;
-    checkBtn.textContent = u.checking ? 'Verificando…' : 'Verificar atualizações';
+    checkBtn.textContent = u.checking ? 'Procurando…' : 'Procurar';
   }
   cancelBtn?.classList.toggle('hidden', !u.applying);
 
@@ -1276,64 +975,27 @@ function renderUpdater() {
 }
 
 function renderSetup() {
-  const s = state.setup || { running: false, preflight: null };
-  const pre = s.preflight;
+  const s = state.setup || { running: false };
   const inst = state.install;
-  const pickBtn = $('setupPickNupBtn');
-  const startBtn = $('setupStartBtn');
   const aotBtn = $('aotRecompileBtn');
-  const cancelBtn = $('setupCancelBtn');
-  const preBox = $('setupPreflightBox');
   const progWrap = $('setupProgressWrap');
-  const badge = $('setupBadge');
-  const desc = $('setupPanelDesc');
-  if (!pickBtn || !preBox) return;
-
-  pickBtn.disabled = !!s.running || !!state.playing?.running;
-  if (aotBtn) {
-    const canAot = !!(inst?.hasExefsForAot) && !s.running;
-    aotBtn.classList.toggle('hidden', !canAot);
-    aotBtn.disabled = !!s.running || !!state.playing?.running || !!state.updater?.applying;
-    const hintsNewer = !!(inst?.hintsNewerThanAot);
-    aotBtn.classList.toggle('primary', hintsNewer);
-    aotBtn.classList.toggle('ghost', !hintsNewer);
-    aotBtn.textContent = hintsNewer ? 'Recompilar AOT (novos hints)' : 'Recompilar código AOT';
-  }
-  if (desc && inst?.hasExefsForAot) {
-    const cnt = inst.hintsCount ? `${Number(inst.hintsCount).toLocaleString('pt-BR')} hints` : '';
-    desc.textContent = inst.hintsNewerThanAot
-      ? `Novos hints AOT detectados (${cnt}). Clique em Recompilar AOT para acelerar minigames/áreas novas sem precisar do arquivo .nup.`
-      : `Extrai o pacote Switch 2 Edition 3.0.1 (.nup) ou recompila o código nativo AOT${cnt ? ` (${cnt})` : ''}.`;
-  }
-  if (badge) {
-    badge.textContent = s.running ? 'Em andamento' : (inst?.hintsNewerThanAot ? 'Novos hints AOT' : (pre?.readyToRun ? 'Validado' : 'Pipeline Nativo'));
-    badge.className = 'xc-status ' + (s.running || inst?.hintsNewerThanAot ? 'warn' : (pre && !pre.readyToRun ? 'warn' : 'good'));
-  }
-
-  if (pre && pre.nup) {
-    const nup = pre.nup;
-    preBox.classList.remove('hidden');
-    preBox.innerHTML = `
-      <div class="setup-meta-row"><span>Pacote</span><strong>${esc(nup.gameTitle)} ${nup.displayVersion ? 'v' + esc(nup.displayVersion) : ''} (${esc(nup.baseTitleIdHex)})</strong></div>
-      <div class="setup-meta-row"><span>Conteúdo</span><strong>${nup.packageCount} pacotes · ${Number(nup.totalFileCount || 0).toLocaleString('pt-BR')} arquivos · est. ${fmtBytes(nup.estimatedOutputBytes)}</strong></div>
-      <div class="setup-meta-row"><span>Destino</span><strong>${esc(pre.targetInstallDir)} (livre: ${fmtBytes(pre.freeDiskBytes)})</strong></div>
-      ${pre.blockingReason
-        ? `<div class="setup-warn">${esc(pre.blockingReason)}</div>`
-        : `<label class="setup-check"><input type="checkbox" id="setupForceAot" ${!pre.targetAlreadyHasAot ? 'checked disabled' : ''}> Recompilar código nativo AOT (xenoblade2_code.dll)</label>`}
-    `;
-    startBtn?.classList.toggle('hidden', !pre.readyToRun || !!s.running);
-  } else {
-    preBox.classList.add('hidden');
-    startBtn?.classList.add('hidden');
-  }
-
-  cancelBtn?.classList.toggle('hidden', !s.running);
+  const locked = !!s.running || !!state.playing?.running || !!state.updater?.applying;
+  const newer = !!inst?.hintsNewerThanAot;
+  aotBtn.classList.toggle('hidden', !inst?.hasExefsForAot || !!s.running);
+  aotBtn.disabled = locked;
+  aotBtn.classList.toggle('main', newer);
+  $('setupFromNupBtn').classList.toggle('hidden', !!s.running);
+  $('setupFromNupBtn').disabled = locked;
+  $('setupPanelDesc').textContent = newer
+    ? 'O jogo encontrou trechos novos enquanto você jogava. Compilar de novo deixa essas partes mais rápidas. Leva alguns minutos.'
+    : 'O jogo do Switch é traduzido para o seu processador uma vez só. Só compile de novo se algo der errado.';
+  $('setupCancelBtn')?.classList.toggle('hidden', !s.running);
 
   if (state.setupProgress && progWrap) {
     const p = state.setupProgress;
     progWrap.classList.remove('hidden');
     $('setupProgStage').textContent = p.stageCount > 0 && p.stageIndex > 0
-      ? `[${p.stageIndex}/${p.stageCount}] ${p.stage}`
+      ? `Etapa ${p.stageIndex} de ${p.stageCount} · ${p.stage}`
       : p.stage;
     $('setupProgPct').textContent = `${Math.round(p.percent || 0)}%`;
     $('setupProgFill').style.width = `${Math.max(0, Math.min(100, p.percent || 0))}%`;
@@ -1343,7 +1005,7 @@ function renderSetup() {
 }
 
 function renderLogs() {
-  const txt = state.logs?.[state.logTab] || '(Sem conteúdo)';
+  const txt = state.logs?.[state.logTab] || '';
   const pre = $('logViewer');
   if (!pre) return;
   pre.textContent = txt;
@@ -1358,25 +1020,30 @@ function setSelect(id, val) {
 }
 
 // ==================== Interactive Onboarding Wizard ====================
-const OB_STEP_COUNT = 5;
+// Only the steps this person needs: names when there is a translation to choose, the save when there is none yet.
+// 'controls' is not a step: the help menu opens it by itself.
+function obSteps() {
+  const steps = ['install', 'graphics'];
+  const packs = state.mods?.installedPacks || [];
+  if (packs.some(p => /^pt-br(-jp)?$/i.test(p.id) && (I18N.lang === 'pt' || p.isActive))) steps.push('language');
+  if (!state.saves?.activeMain?.isValid || state.onboarding.simulateFresh) steps.push('saves');
+  return steps;
+}
+const OB_NAMES = { install: 'Jogo', graphics: 'Imagem', language: 'Nomes', saves: 'Save' };
 
 function isInstallReadyForOnboarding() {
   return !state.onboarding.simulateMissing && !!state.install?.isReadyToPlay;
 }
 
-function openOnboarding(step = 0) {
-  closePresetMenu();
-  closeHelpMenu();
+function openOnboarding(pane = 'install') {
   XCSelect.close();
-  closeTour(false);
   state.onboarding.autoOpenedOnce = true;
   state.onboarding.open = true;
-  state.onboarding.step = Math.max(0, Math.min(OB_STEP_COUNT - 1, step));
+  state.onboarding.pane = pane;
   state.onboarding.padTestLock = false;
   document.body.classList.add('onboarding-open');
-  const ov = $('onboardingOverlay');
-  ov?.classList.add('open');
-  ov?.setAttribute('aria-hidden', 'false');
+  showPage();
+  $('onboardingOverlay').setAttribute('aria-hidden', 'false');
   renderOnboarding();
   clearFocus();
 }
@@ -1388,79 +1055,71 @@ function closeOnboarding(markComplete = false) {
   state.onboarding.padTestLock = false;
   state.onboarding.forceNupView = false;
   state.onboarding.simulateMissing = false;
+  state.onboarding.simulateFresh = false;
   document.body.classList.remove('onboarding-open');
-  const ov = $('onboardingOverlay');
-  ov?.classList.remove('open');
-  ov?.setAttribute('aria-hidden', 'true');
+  showPage();
+  $('onboardingOverlay').setAttribute('aria-hidden', 'true');
+  XCSelect.close();
   if (markComplete) cmd('onboarding.complete');
   clearFocus();
 }
 
-function setOnboardingStep(idx) {
-  const clamped = Math.max(0, Math.min(OB_STEP_COUNT - 1, idx));
-  if (clamped !== state.onboarding.step) {
-    AudioEngine.playSfx(clamped > state.onboarding.step ? 'decide' : 'cancel', 0.72);
+function moveOnboarding(delta) {
+  const steps = obSteps(), at = steps.indexOf(state.onboarding.pane);
+  if (at < 0) return;
+  const next = Math.max(0, Math.min(steps.length - 1, at + delta));
+  if (delta > 0 && !isInstallReadyForOnboarding()) return; // nothing to set up without the game
+  setOnboardingPane(steps[next]);
+}
+
+function setOnboardingPane(pane) {
+  if (pane !== state.onboarding.pane) {
+    const steps = obSteps();
+    AudioEngine.playSfx(steps.indexOf(pane) > steps.indexOf(state.onboarding.pane) ? 'decide' : 'cancel', 0.72);
   }
-  state.onboarding.step = clamped;
-  if (clamped !== 4) state.onboarding.padTestLock = false;
+  XCSelect.close();
+  state.onboarding.pane = pane;
   renderOnboarding();
   clearFocus();
 }
 
-function finishOnboarding(andStartTour = false) {
-  const shouldMark = isInstallReadyForOnboarding();
-  closeOnboarding(shouldMark);
+function leaveOnboarding() {
+  const ready = isInstallReadyForOnboarding(), help = state.onboarding.pane === 'controls';
+  closeOnboarding(ready && !help);
+  if (!ready && !help) window.libraryBack?.();
+}
+
+function finishOnboarding() {
+  closeOnboarding(true);
   goScreen('home');
-  if (andStartTour) {
-    setTimeout(() => startTour(0), 220);
-  } else if (shouldMark) {
-    showToast('Tudo configurado! Clique em Jogar quando estiver pronto para Alrest.');
-  }
+  showToast('Tudo pronto.');
 }
 
 function renderOnboarding() {
   if (!state.onboarding.open) return;
-  const step = state.onboarding.step;
+  const steps = obSteps(), help = state.onboarding.pane === 'controls';
+  if (!help && !steps.includes(state.onboarding.pane)) state.onboarding.pane = steps[steps.length - 1];
+  const pane = state.onboarding.pane, at = steps.indexOf(pane), ready = isInstallReadyForOnboarding();
 
-  // Stepper highlights
-  const stepBtns = [...document.querySelectorAll('.ob-step')];
-  const stepLines = [...document.querySelectorAll('.ob-step-line')];
-  stepBtns.forEach((b, i) => {
-    b.classList.toggle('on', i === step);
-    b.classList.toggle('done', i < step);
-  });
-  stepLines.forEach((l, i) => l.classList.toggle('done', i < step));
-
-  document.querySelectorAll('.ob-pane').forEach(p => {
-    p.classList.toggle('on', Number(p.dataset.obPane) === step);
-  });
+  document.querySelector('#onboardingOverlay .plate-head h2').textContent = help ? 'Controle e atalhos' : 'Guia inicial';
+  $('obStepper').innerHTML = help ? '' : steps.map((k, i) =>
+    `<button type="button" class="${i === at ? 'on' : ''}" data-ob-step="${k}" ${i && !ready ? 'disabled' : ''} data-f>${OB_NAMES[k]}</button>`).join('');
+  $('obStepper').querySelectorAll('[data-ob-step]').forEach(b => b.addEventListener('click', () => setOnboardingPane(b.dataset.obStep)));
+  document.querySelectorAll('.ob-pane').forEach(p => p.classList.toggle('on', p.dataset.obPane === pane));
 
   renderOnboardingInstall();
   renderOnboardingGraphics();
   renderOnboardingLanguage();
   renderOnboardingSaves();
   renderOnboardingControls();
+  fillLanguages();
 
-  // Footer controls
-  const isReady = isInstallReadyForOnboarding();
-  $('obPrevBtn')?.classList.toggle('hidden', step === 0);
-  const skipBtn = $('obSkipBtn');
-  if (skipBtn) {
-    skipBtn.textContent = state.config?.onboardingCompleted ? 'Fechar guia' : 'Pular guia';
-    skipBtn.classList.toggle('hidden', step === OB_STEP_COUNT - 1);
-  }
-  $('obFinishTourBtn')?.classList.toggle('hidden', step !== OB_STEP_COUNT - 1);
-
-  const nextBtn = $('obNextBtn');
-  if (nextBtn) {
-    if (step === 0) {
-      nextBtn.textContent = isReady ? 'Começar configuração →' : 'Continuar mesmo assim →';
-    } else if (step < OB_STEP_COUNT - 1) {
-      nextBtn.textContent = 'Próximo passo →';
-    } else {
-      nextBtn.textContent = 'Concluir e ir para Alrest';
-    }
-  }
+  $('obPrevBtn').classList.toggle('hidden', at <= 0);
+  $('obSkipBtn').textContent = help || state.config?.onboardingCompleted ? 'Fechar' : 'Agora não';
+  const next = $('obNextBtn');
+  next.classList.toggle('hidden', help);
+  next.disabled = !ready || !!state.setup?.running;
+  next.textContent = at === steps.length - 1 ? 'Concluir' : 'Continuar';
 }
 
 function renderOnboardingInstall() {
@@ -1481,36 +1140,19 @@ function renderOnboardingInstall() {
     const hasJpVoice = visibleAddons.some(a => String(a.titleId || '').toLowerCase().endsWith('9063'));
     const addonDetail = [
       hasTorna ? 'Torna' : null,
-      hasJpVoice ? 'Vozes JP' : null,
-      visibleAddons.length > 2 ? `+${visibleAddons.length - (hasTorna ? 1 : 0) - (hasJpVoice ? 1 : 0)} DLCs` : null
-    ].filter(Boolean).join(' · ') || 'Jogo base pronto';
+      hasJpVoice ? 'Vozes em japonês' : null
+    ].filter(Boolean).join(' · ') || 'Só o jogo principal';
 
     const gpuShort = hw ? hw.gpuName.replace(/^NVIDIA GeForce\s+/i, '') : 'GPU Vulkan';
-    const shaderCnt = inst.shaderCatalogCount ? inst.shaderCatalogCount.toLocaleString('pt-BR') : null;
-    const shaderSub = inst.shaderCachePrecompiled && shaderCnt
-      ? `${shaderCnt} shaders pré-compilados`
-      : shaderCnt
-        ? `${shaderCnt} shaders serão compilados na 1ª abertura`
-        : 'Preparado automaticamente na 1ª abertura';
+    const shaderCnt = inst.shaderCatalogCount ? inst.shaderCatalogCount.toLocaleString(I18N.locale) : null;
+    const shaderSub = inst.shaderCachePrecompiled && shaderCnt ? 'Já preparados para a sua placa' : 'Preparados na primeira vez que o jogo abrir';
 
-    $('obReadyChecklist').innerHTML = `
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Edição do Jogo</strong><span>Switch 2 Edition 3.0.1 · Runtime nativo PC</span></div>
-        <span class="xc-status good">Verificado</span>
-      </div>
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Expansões &amp; Áudio</strong><span>${esc(addonDetail)}</span></div>
-        <span class="xc-status good">${visibleAddons.length} conteúdos</span>
-      </div>
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Hardware Detectado</strong><span>${esc(gpuShort)}${hw ? ` (${hw.gpuVramGb} GB) · ${hw.screenWidth}×${hw.screenHeight} @ ${hw.monitorRefreshHz} Hz` : ''}</span></div>
-        <span class="xc-status">${esc(rec?.upscalerLabel?.split(' ')[0] === 'NVIDIA' ? 'DLSS 4.5' : 'FSR 3.1')}</span>
-      </div>
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Cache de Shaders</strong><span>${esc(shaderSub)}</span></div>
-        <span class="xc-status ${inst.shaderCachePrecompiled ? 'good' : ''}">${inst.shaderCachePrecompiled ? 'Otimizado' : 'Pronto'}</span>
-      </div>
-    `;
+    const row = (name, detail) => `<div class="row"><div><strong>${name}</strong></div><span class="value">${detail}</span></div>`;
+    $('obReadyChecklist').innerHTML =
+      row('Jogo', 'Switch 2 Edition 3.0.1') +
+      row('Expansões', esc(addonDetail)) +
+      row('Placa de vídeo', `${esc(gpuShort)}${hw ? ` · ${hw.gpuVramGb} GB` : ''}`) +
+      row('Shaders', shaderSub);
     $('obReadyPath').textContent = inst.installDir || '—';
   }
 
@@ -1522,31 +1164,14 @@ function renderOnboardingInstall() {
     const hasRom = !simMissing && !!inst?.hasRomfs;
     const diskOk = hw ? hw.diskBudgetOk : true;
 
-    const diskText = hw
-      ? (String(hw.installDriveLetter || '').toUpperCase().startsWith('C:')
-          ? `C: ${hw.freeCDriveGb} GiB livres`
-          : `C: ${hw.freeCDriveGb} GiB · ${hw.installDriveLetter} ${hw.freeInstallDriveGb} GiB`)
-      : 'Verificando…';
+    const diskText = hw ? `${esc(hw.installDriveLetter)} ${hw.freeInstallDriveGb} GB livres` : 'Verificando…';
 
-    $('obNupChecklist').innerHTML = `
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Espaço em Disco</strong><span>${diskText}</span></div>
-        <span class="xc-status ${diskOk ? 'good' : 'warn'}">${diskOk ? 'OK' : 'Pouco espaço'}</span>
-      </div>
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Executável PC</strong><span>xenoblade2.exe</span></div>
-        <span class="xc-status ${hasExe ? 'good' : 'warn'}">${hasExe ? 'Pronto' : 'Pendente'}</span>
-      </div>
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Código Nativo (AOT)</strong><span>xenoblade2_code.dll</span></div>
-        <span class="xc-status ${hasAot ? 'good' : 'warn'}">${hasAot ? 'Pronto' : 'Será compilado'}</span>
-      </div>
-      <div class="ob-check-row">
-        <div class="ob-check-row-l"><strong>Arquivos do Jogo</strong><span>Base + Expansões (.romfs)</span></div>
-        <span class="xc-status ${hasRom ? 'good' : 'warn'}">${hasRom ? 'Pronto' : 'Aguardando .nup'}</span>
-      </div>
-    `;
-
+    const check = (name, detail, ok, no, soon) => `<div class="row"><div><strong>${name}</strong></div><span class="value ${ok || soon ? '' : 'warn'}">${ok ? detail : no}</span></div>`;
+    $('obNupChecklist').innerHTML =
+      check('Espaço em disco', diskText, diskOk, 'Pouco espaço') +
+      check('Motor', 'xenoblade2.exe', hasExe, 'Falta') +
+      check('Arquivos do jogo', 'romfs', hasRom, 'Vem do .nup', true) +
+      check('Código do jogo', 'xenoblade2_code.dll', hasAot, 'Será compilado', true);
     $('obBackToReadyBtn')?.classList.toggle('hidden', !isReady);
 
     const s = state.setup || { running: false, preflight: null };
@@ -1560,20 +1185,20 @@ function renderOnboardingInstall() {
     if (pickBtn) pickBtn.disabled = !!s.running;
     if (pre && pre.nup) {
       const nup = pre.nup;
-      $('obDropTitle').textContent = `Pacote carregado: ${nup.gameTitle}${nup.displayVersion ? ' v' + nup.displayVersion : ''}`;
-      $('obDropSub').textContent = 'Clique novamente se quiser selecionar outro arquivo .nup';
+      $('obDropTitle').textContent = `${nup.gameTitle}${nup.displayVersion ? ' ' + nup.displayVersion : ''}`;
+      $('obDropSub').textContent = 'Clique para escolher outro arquivo';
       preBox?.classList.remove('hidden');
       preBox.innerHTML = `
-        <div class="setup-meta-row"><span>Conteúdo</span><strong>${nup.packageCount} pacotes · ${Number(nup.totalFileCount || 0).toLocaleString('pt-BR')} arquivos · est. ${fmtBytes(nup.estimatedOutputBytes)}</strong></div>
-        <div class="setup-meta-row"><span>Pasta de destino</span><strong>${esc(pre.targetInstallDir)} (livre: ${fmtBytes(pre.freeDiskBytes)})</strong></div>
+        <div class="row"><div><strong>Conteúdo</strong></div><span class="value">${nup.packageCount} pacotes · ${Number(nup.totalFileCount || 0).toLocaleString(I18N.locale)} arquivos · est. ${fmtBytes(nup.estimatedOutputBytes)}</span></div>
+        <div class="row tall"><div><strong>Pasta de destino</strong><span class="say path">${esc(pre.targetInstallDir)} (livre: ${fmtBytes(pre.freeDiskBytes)})</span></div></div>
         ${pre.blockingReason
           ? `<div class="setup-warn">${esc(pre.blockingReason)}</div>`
-          : `<label class="setup-check"><input type="checkbox" id="obForceAot" ${!pre.targetAlreadyHasAot ? 'checked disabled' : ''}> Recompilar código nativo AOT (xenoblade2_code.dll)</label>`}
+          : `<label class="setup-check"><input type="checkbox" id="obForceAot" ${!pre.targetAlreadyHasAot ? 'checked disabled' : ''}> Compilar o código do jogo de novo</label>`}
       `;
       startBtn?.classList.toggle('hidden', !pre.readyToRun || !!s.running);
     } else {
-      $('obDropTitle').textContent = 'Arraste o arquivo .nup aqui ou clique para selecionar';
-      $('obDropSub').textContent = 'Aceita o pacote completo Switch 2 Edition 3.0.1 (jogo base + Torna + DLCs + vozes JP)';
+      $('obDropTitle').textContent = 'Arraste o arquivo .nup ou clique para escolher';
+      $('obDropSub').textContent = 'Jogo, Torna e expansões entram juntos, se estiverem no arquivo.';
       preBox?.classList.add('hidden');
       startBtn?.classList.add('hidden');
     }
@@ -1583,20 +1208,13 @@ function renderOnboardingInstall() {
       const p = state.setupProgress;
       progWrap.classList.remove('hidden');
       $('obProgStage').textContent = p.stageCount > 0 && p.stageIndex > 0
-        ? `Etapa ${p.stageIndex} de ${p.stageCount} — ${p.stage}`
+        ? `Etapa ${p.stageIndex} de ${p.stageCount} · ${p.stage}`
         : p.stage;
       $('obProgPct').textContent = `${Math.round(p.percent || 0)}%`;
       $('obProgFill').style.width = `${Math.max(0, Math.min(100, p.percent || 0))}%`;
       $('obProgFill').classList.toggle('err', !!p.isError);
       $('obProgDetail').textContent = p.detail || '';
 
-      document.querySelectorAll('#obProgMilestones [data-ms]').forEach(el => {
-        const ms = Number(el.dataset.ms);
-        const done = (p.isDone && !p.isError) || (p.stageIndex > ms);
-        const active = !p.isDone && p.stageIndex === ms;
-        el.classList.toggle('done', done);
-        el.classList.toggle('active', active);
-      });
     } else {
       progWrap?.classList.add('hidden');
     }
@@ -1612,7 +1230,8 @@ function pickOnboardingPresets(allPresets, recId) {
   };
   add(recId || '120_1440_dlaa');
   // Choose complementary options: sharper/higher-res + smoother/lighter + Original Switch 2
-  const pool = ['120_4k_dlss_qual', '120_1440_dlss_qual', '120_1440_dlaa', '60_1440_dlss_qual', '60_1440_dlaa', '120_1080_dlaa', '60_1080_dlaa', '60_4k_dlaa'];
+  // A simple card is offered what sits next to its own setting, not 4K.
+  const pool = recId === '60_1080_qual' ? ['60_1080_dlaa', '120_1080_dlaa'] : ['120_4k_dlss_qual', '120_1440_dlss_qual', '120_1440_dlaa', '60_1440_dlss_qual', '60_1440_dlaa', '120_1080_dlaa', '60_1080_dlaa', '60_4k_dlaa'];
   for (const id of pool) {
     if (picked.length >= 3) break;
     add(id);
@@ -1622,22 +1241,9 @@ function pickOnboardingPresets(allPresets, recId) {
 }
 
 function adaptPresetCopy(preset, hw, inst) {
-  const rtxDlss = !!(hw?.isNvidiaRtx && inst?.hasDlss);
-  if (preset.id === 'original') {
-    return {
-      title: 'Original (Switch 2)',
-      desc: 'Visual e ritmo exatos do console: escala 1× nativa, 60 FPS no gameplay e 30 FPS nas cutscenes, sem filtros extras de PC.',
-      specs: ['Switch 2 Nativo', '60 FPS', 'Sem filtros PC']
-    };
-  }
-  const title = rtxDlss ? preset.name : preset.name.replace(/DLSS\s*4\.5/gi, 'FSR 3.1').replace(/DLAA/gi, 'FSR 3.1 AA');
-  const desc = rtxDlss ? preset.description : preset.description.replace(/DLSS\s*4\.5|DLAA/gi, 'AMD FSR 3.1');
-  const upTag = preset.upscale === 'dlss_quality'
-    ? (rtxDlss ? 'DLSS 4.5 Qualidade' : 'FSR 3.1 Qualidade')
-    : (rtxDlss ? 'NVIDIA DLAA' : 'AMD FSR 3.1 AA');
-  const resTag = preset.id.includes('4k') ? '4K' : preset.id.includes('1440') ? '1440p' : '1080p';
-  const fpsTag = preset.targetFps > 0 ? `Até ${preset.targetFps} FPS` : '60 FPS';
-  return { title, desc, specs: [resTag, fpsTag, upTag] };
+  if (preset.id === 'original') return { title: 'Original', desc: 'A mesma imagem e o mesmo ritmo do console.' };
+  const rtx = hw?.isNvidiaRtx && inst?.hasDlss;
+  return { title: rtx ? preset.name : preset.name.replace(/DLSS|DLAA/g, 'FSR'), desc: preset.description };
 }
 
 function renderOnboardingGraphics() {
@@ -1647,29 +1253,8 @@ function renderOnboardingGraphics() {
   const rec = state.recommendation;
   if (!cfg) return;
 
-  if (hw) {
-    const gpuShort = hw.gpuName.replace(/^NVIDIA GeForce\s+/i, '');
-    $('obHwPills').innerHTML = `
-      <span><strong>${esc(gpuShort)}</strong> · ${hw.gpuVramGb} GB</span>
-      <i class="xc-diamond"></i>
-      <span><strong>${hw.screenWidth}×${hw.screenHeight}</strong> · ${hw.monitorRefreshHz} Hz</span>
-      <i class="xc-diamond"></i>
-      <span><strong>${hw.totalRamGb} GB</strong> RAM</span>
-    `;
-  }
-
   if (rec) {
-    $('obRecBanner').innerHTML = `
-      <div class="ob-rec-main">
-        <img class="ob-rec-crest" src="/media/icon/cristal.png" alt="" onerror="this.style.display='none'">
-        <div>
-          <strong>Recomendado para seu PC: ${esc(rec.recommendedPresetName)}</strong>
-          <span>${esc(rec.reason)}</span>
-          ${rec.diskWarning ? `<div class="ob-rec-warn">${esc(rec.diskWarning)}</div>` : ''}
-        </div>
-      </div>
-      <span class="xc-status brass">${esc(rec.tierLabel)}</span>
-    `;
+    $('obRecBanner').innerHTML = `<p class="lead">${esc(rec.reason)}</p>${rec.diskWarning ? `<p class="lead warn">${esc(rec.diskWarning)}</p>` : ''}`;
   }
 
   const cards = pickOnboardingPresets(state.presets, rec?.recommendedPresetId);
@@ -1678,21 +1263,11 @@ function renderOnboardingGraphics() {
     const isRec = rec && p.id === rec.recommendedPresetId;
     const copy = adaptPresetCopy(p, hw, inst);
     return `
-      <button class="ob-preset-card ${isSel ? 'on' : ''} ${isRec ? 'is-rec' : ''}" data-ob-preset="${esc(p.id)}" type="button" data-f>
-        ${isRec ? '<div class="ob-preset-ribbon"><i class="xc-diamond"></i><span>Recomendado para sua GPU</span></div>' : ''}
-        <div class="ob-preset-inner">
-          <div class="ob-preset-top">
-            <div class="ob-preset-title">${esc(copy.title)}</div>
-            ${!isRec ? `<span class="section-count">${esc(p.badge)}</span>` : ''}
-          </div>
-          <p class="ob-preset-desc">${esc(copy.desc)}</p>
-        </div>
-        <div class="ob-preset-foot">
-          <span class="ob-preset-specs-line">${esc(copy.specs.join(' · '))}</span>
-          ${isSel ? '<span class="xc-status brass">Selecionado</span>' : '<span class="section-count">Clique para usar</span>'}
-        </div>
-      </button>
-    `;
+      <button class="row pick" type="button" role="radio" aria-checked="${isSel}" data-ob-preset="${esc(p.id)}" data-f>
+        <span class="radio"></span>
+        <span class="pick-text"><strong>${esc(copy.title)}</strong><span class="say">${esc(copy.desc)}</span></span>
+        ${isRec ? '<span class="value">Recomendado</span>' : ''}
+      </button>`;
   }).join('');
 
   $('obPresetGrid').querySelectorAll('[data-ob-preset]').forEach(btn => {
@@ -1720,100 +1295,26 @@ function renderOnboardingOptCards(hw, inst) {
   const shRun = !!state.shaderBuild?.running;
   const shProg = state.shaderProgress;
 
-  const cards = [];
+  const row = (name, say, ctrl, prog) => `
+    <div class="row tall">
+      <div><strong>${name}</strong><span class="say">${say}</span>${prog ? `<div class="progress"><div class="track"><div style="width:${Math.round(prog.percent || 0)}%"></div></div><small>${esc(prog.detail || '')}</small></div>` : ''}</div>
+      <div class="opt-ctrl">${ctrl}</div>
+    </div>`;
+  const rows = [];
 
-  if (isRtx) {
-    let bodyHtml;
-    if (dlssRun) {
-      const pct = Math.round(dlssProg?.percent || 0);
-      bodyHtml = `
-        <div class="ob-opt-prog">
-          <div class="ob-opt-prog-head">
-            <strong>${esc(dlssProg?.stage || 'Baixando NVIDIA DLSS...')}</strong>
-            <span>${pct}%</span>
-          </div>
-          <div class="setup-bar"><div class="setup-bar-fill" style="width:${pct}%"></div></div>
-          <p class="ob-opt-desc">${esc(dlssProg?.detail || 'Conectando a github.com/NVIDIA/DLSS...')}</p>
-        </div>
-        <div class="ob-opt-foot">
-          <span class="ob-opt-desc">Fonte oficial NVIDIA · assinatura verificada</span>
-          <button class="xc-btn sm danger" id="obDlssCancelBtn" type="button" data-f>Cancelar</button>
-        </div>
-      `;
-    } else if (hasDlss) {
-      const ver = inst?.dlssVersion ? `v${inst.dlssVersion}` : 'Verificado';
-      bodyHtml = `
-        <div class="ob-opt-top">
-          <div class="ob-opt-title"><span class="xc-diamond"></span><strong>NVIDIA DLSS 4.5 / DLAA</strong></div>
-          <span class="xc-status good">Instalado · ${esc(ver)}</span>
-        </div>
-        <p class="ob-opt-desc">Biblioteca oficial NVIDIA verificada — DLSS 4.5 e DLAA ativos para sua placa RTX.</p>
-      `;
-    } else {
-      bodyHtml = `
-        <div class="ob-opt-top">
-          <div class="ob-opt-title"><span class="xc-diamond"></span><strong>Ativar NVIDIA DLSS 4.5 / DLAA</strong></div>
-          <span class="xc-status">Opcional · RTX</span>
-        </div>
-        <p class="ob-opt-desc">Baixa a <code>nvngx_dlss.dll</code> oficial direto do GitHub da NVIDIA (assinatura verificada). Sem ela, usa FSR 3.1.</p>
-        <div class="ob-opt-foot">
-          <div class="ob-opt-actions">
-            <button class="xc-btn sm primary" id="obDlssDownloadBtn" type="button" data-f>Baixar DLSS oficial</button>
-            <button class="inline-link" id="obDlssPickBtn" type="button" data-f>Escolher .dll local</button>
-          </div>
-        </div>
-      `;
-    }
-    cards.push(`<div class="ob-opt-card ${hasDlss ? 'ready' : ''}">${bodyHtml}</div>`);
-  }
+  if (isRtx) rows.push(
+    dlssRun ? row('DLSS', `${esc(dlssProg?.stage || 'Baixando…')} · ${Math.round(dlssProg?.percent || 0)}%`, '<button class="btn" id="obDlssCancelBtn" type="button" data-f>Cancelar</button>', dlssProg || {})
+    : hasDlss ? row('DLSS', 'Sua placa RTX usa DLSS e DLAA.', '<span class="value">Instalado</span>')
+    : row('DLSS', 'Imagem melhor na sua placa RTX. Vem direto do GitHub da NVIDIA. Sem ele, o jogo usa FSR.',
+        '<button class="link" id="obDlssPickBtn" type="button" data-f>Já tenho o arquivo</button><button class="btn" id="obDlssDownloadBtn" type="button" data-f>Baixar</button>'));
 
-  let shHtml;
-  if (shRun) {
-    const pct = Math.round(shProg?.percent || 0);
-    const stageLbl = shProg?.stageIndex > 0 ? `[${shProg.stageIndex}/4] ${shProg.stage}` : (shProg?.stage || 'Analisando shaders...');
-    shHtml = `
-      <div class="ob-opt-prog">
-        <div class="ob-opt-prog-head">
-          <strong>${esc(stageLbl)}</strong>
-          <span>${pct}%</span>
-        </div>
-        <div class="setup-bar"><div class="setup-bar-fill" style="width:${pct}%"></div></div>
-        <p class="ob-opt-desc">${esc(shProg?.detail || 'Extraindo shaders do seu jogo...')}</p>
-      </div>
-      <div class="ob-opt-foot">
-        <span class="ob-opt-desc">100% local · somente leitura</span>
-        <button class="xc-btn sm danger" id="obShaderCancelBtn" type="button" data-f>Cancelar</button>
-      </div>
-    `;
-  } else if (shaderCnt > 0) {
-    const cntStr = shaderCnt.toLocaleString('pt-BR');
-    shHtml = `
-      <div class="ob-opt-top">
-        <div class="ob-opt-title"><span class="xc-diamond"></span><strong>Catálogo de Shaders</strong></div>
-        <span class="xc-status good">${precompiled ? 'Otimizado' : 'Pronto'} · ${cntStr}</span>
-      </div>
-      <p class="ob-opt-desc">${precompiled
-        ? 'Shaders pré-compilados para sua placa de vídeo — gameplay suave sem engasgos.'
-        : 'Pré-compilação única pronta para rodar na abertura e eliminar travadinhas no mapa.'}</p>
-    `;
-  } else {
-    shHtml = `
-      <div class="ob-opt-top">
-        <div class="ob-opt-title"><span class="xc-diamond"></span><strong>Pré-compilar Shaders (Zero engasgos)</strong></div>
-        <span class="xc-status">Opcional</span>
-      </div>
-      <p class="ob-opt-desc">${hasRomfs
-        ? 'Extrai shaders do seu próprio jogo (~43 MB) para pré-compilar uma única vez na abertura. Pode pular se preferir.'
-        : 'Disponível assim que o arquivo .nup for instalado na Etapa 1. Pode pular e ativar depois.'}</p>
-      <div class="ob-opt-foot">
-        <button class="xc-btn sm ${hasRomfs ? 'primary' : 'ghost'}" id="obShaderBuildBtn" type="button" ${hasRomfs ? '' : 'disabled'} data-f>Preparar shaders agora</button>
-      </div>
-    `;
-  }
-  cards.push(`<div class="ob-opt-card ${shaderCnt > 0 ? 'ready' : ''}">${shHtml}</div>`);
-
-  wrap.classList.toggle('single', cards.length === 1);
-  wrap.innerHTML = cards.join('');
+  const cnt = shaderCnt.toLocaleString(I18N.locale);
+  rows.push(
+    shRun ? row('Shaders', `${esc(shProg?.stageIndex > 0 ? `Etapa ${shProg.stageIndex} de 4 · ${shProg.stage}` : shProg?.stage || 'Preparando…')} · ${Math.round(shProg?.percent || 0)}%`, '<button class="btn" id="obShaderCancelBtn" type="button" data-f>Cancelar</button>', shProg || {})
+    : shaderCnt > 0 ? row('Shaders', precompiled ? `${cnt} shaders prontos para a sua placa.` : 'O jogo prepara tudo uma vez, na primeira abertura.', precompiled ? '<span class="value">Prontos</span>' : '')
+    : row('Shaders', hasRomfs ? 'Preparar agora evita engasgos na primeira vez em cada lugar.' : 'Depois que o jogo estiver instalado.',
+        `<button class="btn" id="obShaderBuildBtn" type="button" ${hasRomfs ? '' : 'disabled'} data-f>Preparar</button>`));
+  wrap.innerHTML = rows.join('');
 
   $('obDlssDownloadBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('dlss.download'); });
   $('obDlssPickBtn')?.addEventListener('click', () => { AudioEngine.playSfx('open', 0.75); cmd('dlss.pickLocal'); });
@@ -1832,78 +1333,38 @@ function renderOnboardingLanguage() {
   const hasPtBr = packs.some(p => p.id.toLowerCase() === 'pt-br');
   const hasPtBrJp = packs.some(p => p.id.toLowerCase() === 'pt-br-jp');
 
-  $('obLangNotReadyBanner')?.classList.toggle('hidden', isReady);
-
-  const activeLabel = activeId === 'pt-br-jp'
-    ? 'PT-BR (Nomes Originais JP)'
-    : activeId === 'pt-br'
-      ? 'PT-BR (Nomes Ocidentais)'
-      : 'Original do Jogo';
-  if ($('obActivePackBadge')) $('obActivePackBadge').textContent = `Ativo: ${activeLabel}`;
-
   const options = [
     {
       id: 'pt-br',
-      title: 'Português (Nomes Ocidentais)',
-      desc: 'Tradução completa em PT-BR mantendo os nomes oficiais do lançamento ocidental.',
-      artUrl: '/media/art/dlc_battle.png',
-      artCls: 'art-battle',
+      title: 'Português · nomes ocidentais',
+      desc: 'Os nomes do lançamento em inglês.',
       available: isReady && hasPtBr,
       active: activeId === 'pt-br',
-      samples: [
-        ['Blades', 'Pyra · Mythra'],
-        ['Personagens', 'Malos · Morag · Azurda'],
-        ['Mundo', 'Alrest · Elísio · Torna']
-      ]
+      names: 'Pyra, Mythra, Malos, Morag, Elísio'
     },
     {
       id: 'pt-br-jp',
-      title: 'Português (Nomes Originais JP)',
-      desc: 'Tradução completa em PT-BR usando os nomes originais do roteiro japonês — ideal com áudio JP.',
-      artUrl: '/media/art/dlc_blades.png',
-      artCls: 'art-blades',
+      title: 'Português · nomes japoneses',
+      desc: 'Os nomes do roteiro japonês. Combina com as vozes em japonês.',
       available: isReady && hasPtBrJp,
       active: activeId === 'pt-br-jp',
-      samples: [
-        ['Blades', 'Homura · Hikari'],
-        ['Personagens', 'Metsu · Meleph · Seiryuu'],
-        ['Mundo', 'Alst · Paraíso · Ira']
-      ]
+      names: 'Homura, Hikari, Metsu, Meleph, Paraíso'
     },
     {
       id: '',
-      title: 'Original do Jogo',
-      desc: 'Mantém os textos originais intactos da Switch 2 Edition (Inglês por padrão).',
-      artUrl: '/media/art/keyart_bg.png',
-      artCls: 'art-keyart',
+      title: 'Original do jogo',
+      desc: 'Sem tradução em português.',
       available: isReady,
       active: !activeId,
-      samples: [
-        ['Idioma', 'Inglês (ou base do sistema)'],
-        ['Nomes', 'Padrão oficial Nintendo'],
-        ['Pacotes', 'Nenhum overlay ativo']
-      ]
+      names: ''
     }
-  ];
+  ].filter(o => !o.id || o.available);
 
   $('obLangGrid').innerHTML = options.map(opt => `
-    <button class="ob-lang-card ${opt.active ? 'on' : ''}" data-ob-pack="${esc(opt.id)}" ${opt.available ? '' : 'disabled'} type="button" data-f>
-      <div class="ob-lang-art ${opt.artCls}" style="background-image:url('${opt.artUrl}')"></div>
-      <div class="ob-lang-body">
-        <div>
-          <h3>${esc(opt.title)}</h3>
-          <p class="ob-lang-desc">${esc(opt.desc)}</p>
-        </div>
-        <div class="ob-lang-samples">
-          ${opt.samples.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}
-        </div>
-        <div class="ob-lang-foot">
-          <span>${opt.available ? 'Troca segura · sem alterar base' : (isReady ? 'Pacote não instalado' : 'Disponível após instalar')}</span>
-          ${opt.active ? '<span class="xc-status good">Ativo</span>' : (opt.available ? '<span class="inline-link">Selecionar</span>' : '')}
-        </div>
-      </div>
-    </button>
-  `).join('');
+    <button class="row pick" type="button" role="radio" aria-checked="${!!opt.active}" data-ob-pack="${esc(opt.id)}" ${opt.available ? '' : 'disabled'} data-f>
+      <span class="radio"></span>
+      <span class="pick-text"><strong>${esc(opt.title)}</strong><span class="say">${esc(opt.desc)}</span>${opt.names ? `<span class="say" data-raw>${esc(opt.names)}</span>` : ''}</span>
+    </button>`).join('');
 
   $('obLangGrid').querySelectorAll('[data-ob-pack]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1913,138 +1374,53 @@ function renderOnboardingLanguage() {
   });
 
   const hasJpVoice = (inst?.addons || []).some(a => String(a.titleId || '').toLowerCase().endsWith('9063'));
-  const voiceSvg = `<svg class="ob-voice-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M19 5.5a9 9 0 0 1 0 13"></path></svg>`;
-  const shieldSvg = `<svg class="ob-voice-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>`;
-  $('obVoiceBar').innerHTML = hasJpVoice
-    ? `<div class="ob-voice-lead"><span class="ob-voice-ico">${voiceSvg}</span><div><strong>Pacote de Vozes em Japonês já instalado!</strong> Para alternar entre dublagem em japonês ou inglês, ajuste dentro do jogo em <strong>Sistema › Opções › Idioma de Voz</strong>.</div></div><span class="xc-status good">Áudio JP + EN</span>`
-    : `<div class="ob-voice-lead"><span class="ob-voice-ico">${shieldSvg}</span><div><strong>Arquivos originais protegidos:</strong> os pacotes de tradução ficam isolados e podem ser trocados a qualquer momento na aba <strong>Mods</strong>.</div></div><span class="xc-status">100% reversível</span>`;
+  $('obVoiceBar').classList.toggle('hidden', !hasJpVoice);
+  $('obVoiceBar').textContent = hasJpVoice ? 'As vozes em japonês estão instaladas. Troque em Sistema › Opções, dentro do jogo.' : '';
 }
 
 function renderOnboardingSaves() {
   const s = state.saves;
   const active = s?.activeMain;
 
-  if (active && active.isValid) {
-    const party = active.activeBladeName
-      ? `${active.leaderName} & ${active.activeBladeName}`
-      : active.leaderName;
-    const tornaPart = s.activeTorna ? `<span>Torna <strong>Incluído</strong></span>` : '';
-    $('obActiveSaveCard').innerHTML = `
-      <div class="as-head-row">
-        <div class="as-head-info">
-          <div class="xc-eyebrow"><span class="xc-diamond"></span><span>SAVE ATIVO · ${esc((active.regionName || 'Alrest').toUpperCase())}</span></div>
-          <div class="as-title" style="font-size:22px">${esc(active.landmarkName)}</div>
-          <div class="as-meta" style="margin-top:6px">
-            <span><strong>${esc(party)}</strong> · Nv. ${active.leaderLevel}</span>
-            <span>Tempo <strong>${esc(active.playTimeFormatted)}</strong></span>
-            <span>Ouro <strong class="gold-val">${esc(fmtGold(active.gold))}</strong></span>
-            ${tornaPart}
-          </div>
-        </div>
-        <img class="as-rex-art" src="/media/art/save_rex.png" alt="" onerror="this.style.display='none'">
-      </div>
-    `;
-  } else {
-    $('obActiveSaveCard').innerHTML = `
-      <div class="xc-eyebrow"><span class="xc-diamond"></span><span>NOVA AVENTURA</span></div>
-      <div class="as-title" style="font-size:22px;margin-top:6px">Nenhum save ativo ainda</div>
-      <p class="panel-desc" style="margin-top:6px">Você pode começar uma jornada do zero ou importar um save existente de um emulador ou pasta ao lado.</p>
-    `;
-  }
+  $('obActiveSaveCard').innerHTML = active?.isValid
+    ? `<div class="row tall"><div><strong>${esc(active.landmarkName)}</strong><span class="say">${esc(saveLine(active))}</span></div><span class="value">Em uso</span></div>` : '';
 
-  const candidates = s?.emulatorSaves || [];
-  const fallbackDirs = candidates.length === 0 ? (s?.detectedEmulatorDirs || []) : [];
-  const count = candidates.length || fallbackDirs.length;
-  $('obEmuCount').textContent = count === 0 ? 'Nenhum encontrado' : (count === 1 ? '1 save encontrado' : `${count} saves encontrados`);
+  const found = (s?.emulatorSaves || []).map(c => [c.emulatorName, `${c.info.landmarkName}${c.info.regionName ? ' · ' + c.info.regionName : ''} · ${c.info.summaryLine}${c.hasTorna ? ' · +Torna' : ''}`, c.dirPath]);
+  if (!found.length) for (const d of s?.detectedEmulatorDirs || []) found.push([detectEmulatorName(d), d, d]);
+  $('obEmuList').innerHTML = found.length ? found.map(([name, say, dir]) => `
+    <div class="row tall">
+      <div><strong>${esc(name)}</strong><span class="say">${esc(say)}</span></div>
+      <div class="opt-ctrl"><button class="btn" type="button" data-ob-import-emu="${esc(dir)}" data-f>Importar</button></div>
+    </div>`).join('') : '<p class="empty">Nenhum save de emulador nas pastas de costume.</p>';
 
-  if (candidates.length > 0) {
-    $('obEmuList').innerHTML = candidates.map(c => {
-      const sub = `${c.info.landmarkName}${c.info.regionName ? ' · ' + c.info.regionName : ''} · ${c.info.summaryLine}${c.hasTorna ? ' · +Torna' : ''}`;
-      return `
-        <div class="ob-emu-card">
-          <div>
-            <strong>${esc(c.emulatorName)}</strong>
-            <span>${esc(sub)}</span>
-          </div>
-          <button class="xc-btn sm primary" data-ob-import-emu="${esc(c.dirPath)}" type="button" data-f>Importar</button>
-        </div>
-      `;
-    }).join('');
-  } else if (fallbackDirs.length > 0) {
-    $('obEmuList').innerHTML = fallbackDirs.map(d => `
-      <div class="ob-emu-card">
-        <div>
-          <strong>${esc(detectEmulatorName(d))}</strong>
-          <span>${esc(d)}</span>
-        </div>
-        <button class="xc-btn sm primary" data-ob-import-emu="${esc(d)}" type="button" data-f>Importar</button>
-      </div>
-    `).join('');
-  } else {
-    $('obEmuList').innerHTML = `<p class="panel-desc">Nenhum save automático de Ryujinx, Yuzu, Sudachi, Citron ou Eden foi encontrado nas pastas padrão deste PC.</p>`;
-  }
-
-  const hasActive = !!(active && active.isValid);
+  const hasActive = !!active?.isValid;
   $('obEmuList').querySelectorAll('[data-ob-import-emu]').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (hasActive && btn.dataset.armed !== '1') {
-        btn.dataset.armed = '1';
-        btn.textContent = 'Confirmar?';
-        setTimeout(() => {
-          if (btn.isConnected && btn.dataset.armed === '1') {
-            btn.dataset.armed = '';
-            btn.textContent = 'Importar';
-          }
-        }, 4000);
-        return;
-      }
+      if (hasActive && !armed(btn)) return;
       cmd('saves.restore', { path: btn.dataset.obImportEmu });
     });
   });
 }
 
 function renderOnboardingControls() {
-  const inst = state.install;
-  const shaderTip = $('obShaderTip');
-  if (shaderTip && inst) {
-    const cnt = inst.shaderCatalogCount ? inst.shaderCatalogCount.toLocaleString('pt-BR') : null;
-    if (inst.shaderCachePrecompiled && cnt) {
-      shaderTip.textContent = `Seu cache com ${cnt} shaders já está pré-compilado para sua placa de vídeo — pronto para rodar sem engasgos desde o primeiro segundo!`;
-    } else if (cnt) {
-      shaderTip.textContent = `Na 1ª abertura, ${cnt} shaders serão pré-compilados por alguns segundos uma única vez para eliminar travadinhas durante a aventura.`;
-    } else {
-      shaderTip.textContent = 'Na 1ª abertura, os shaders são pré-compilados uma única vez para garantir gameplay liso sem engasgos.';
-    }
-  }
-  const amiiboTip = $('obAmiiboTip');
-  if (amiiboTip) {
-    const jpNames = (state.mods?.activeResourcePack || state.ini?.['Display.resource_pack'] || '').toLowerCase() === 'pt-br-jp';
-    const pair = jpNames ? 'Homura/Hikari' : 'Pyra/Mythra';
-    amiiboTip.innerHTML = `Arraste saves <code>.sav</code> ou mods <code>.zip</code> direto para esta janela. Em <b>Configurações › Vídeo</b> você também pode ativar Amiibos virtuais (${pair}) ao vivo.`;
-  }
   const lockBtn = $('obPadLockBtn');
   if (lockBtn) {
     lockBtn.textContent = state.onboarding.padTestLock
-      ? 'Modo teste ativo · Clique ou ESC para destravar'
-      : 'Travar navegação p/ testar B e D-Pad';
-    lockBtn.classList.toggle('primary', state.onboarding.padTestLock);
-    lockBtn.classList.toggle('ghost', !state.onboarding.padTestLock);
+      ? 'Parar o teste (Esc)'
+      : 'Testar todos os botões';
   }
 }
 
 function updateGamepadTester(gp) {
-  if (!state.onboarding.open || state.onboarding.step !== 4) return;
+  if (!state.onboarding.open || state.onboarding.pane !== 'controls') return;
   const title = $('obPadTitle');
   const sub = $('obPadSub');
-  const badge = $('obPadStateBadge');
   const readout = $('obPadReadout');
-  if (!title || !badge || !readout) return;
+  if (!title || !readout) return;
 
   if (!gp) {
     title.textContent = 'Aguardando controle…';
-    sub.textContent = 'Conecte Xbox, DualSense ou Switch Pro e pressione qualquer botão';
-    badge.textContent = 'Sem sinal';
-    badge.className = 'xc-status warn';
+    sub.textContent = 'Conecte e aperte qualquer botão';
     return;
   }
 
@@ -2053,10 +1429,8 @@ function updateGamepadTester(gp) {
   const isSwitch = idLow.includes('pro controller') || idLow.includes('nintendo') || idLow.includes('057e');
   const family = isPs ? 'PlayStation / DualSense' : isSwitch ? 'Nintendo Switch Pro' : 'Xbox / XInput';
 
-  title.textContent = `Controle reconhecido (${family})`;
+  title.textContent = family;
   sub.textContent = gp.id.length > 56 ? gp.id.slice(0, 56) + '…' : gp.id;
-  badge.textContent = 'Conectado';
-  badge.className = 'xc-status good';
 
   // Adapt face labels dynamically for PlayStation vs Xbox/Nintendo
   const labels = isPs ? ['✕', '○', '□', '△'] : ['A', 'B', 'X', 'Y'];
@@ -2090,145 +1464,16 @@ function updateGamepadTester(gp) {
   $('gpStickR')?.setAttribute('cx', (272 + rx * 11).toFixed(1));
   $('gpStickR')?.setAttribute('cy', (154 + ry * 11).toFixed(1));
 
-  if (Math.hypot(lx, ly) > 0.25) activeNames.push(`Analógico Esq (${Math.round(Math.min(1, Math.hypot(lx, ly)) * 100)}%)`);
-  if (Math.hypot(rx, ry) > 0.25) activeNames.push(`Analógico Dir (${Math.round(Math.min(1, Math.hypot(rx, ry)) * 100)}%)`);
+  if (Math.hypot(lx, ly) > 0.25) activeNames.push(`L (${Math.round(Math.min(1, Math.hypot(lx, ly)) * 100)}%)`);
+  if (Math.hypot(rx, ry) > 0.25) activeNames.push(`R (${Math.round(Math.min(1, Math.hypot(rx, ry)) * 100)}%)`);
 
   if (activeNames.length > 0) {
-    readout.textContent = `Respondendo ao vivo: ${activeNames.join(' · ')}`;
-    readout.classList.add('active');
+    readout.textContent = activeNames.join(' · ');
   } else {
     readout.textContent = state.onboarding.padTestLock
-      ? 'Modo teste ativo: pressione qualquer botão ou mova os analógicos (ESC para destravar).'
-      : 'Controle pronto! Pressione botões ou mova os analógicos para testar a resposta.';
-    readout.classList.remove('active');
+      ? 'Aperte os botões e mova os analógicos.'
+      : 'Pronto. B e o direcional ainda navegam no launcher.';
   }
-}
-
-// ==================== Interactive Spotlight Tour ====================
-const TOUR_STEPS = [
-  {
-    screen: 'home',
-    target: '.play-area',
-    title: 'Jogar e Trocar Perfil em 1 Clique',
-    desc: 'Clique em <strong>Jogar</strong> para abrir Xenoblade Chronicles 2. Use as setas ou clique no perfil logo abaixo para trocar resolução e FPS rapidamente.'
-  },
-  {
-    screen: 'saves',
-    target: '#activeSaveCard',
-    title: 'Seus Saves Sempre Protegidos',
-    desc: 'Acompanhe sua região, grupo e tempo de jogo, crie cópias nomeadas ou importe saves de emuladores. <strong>Todo save substituído gera backup automático.</strong>'
-  },
-  {
-    screen: 'mods',
-    target: '#packsList',
-    title: 'Tradução PT-BR, Nomes JP e Mods',
-    desc: 'Alterne entre <strong>PT-BR (Ocidental)</strong>, <strong>PT-BR (Nomes Originais JP)</strong> ou <strong>Original</strong> sem modificar os arquivos base — ou arraste mods <code>.zip</code> para cá.'
-  },
-  {
-    screen: 'settings',
-    subtab: 'video',
-    target: '#settingsSubtabs',
-    title: 'Configurações Ao Vivo e Personalização',
-    desc: 'Ajustes de <strong>Vídeo</strong> (upscaling, FPS, iluminação e Amiibo) aplicam <strong>ao vivo com o jogo aberto</strong>. Nas outras abas você muda tema da Aegis, música, Steam e Discord.'
-  },
-  {
-    screen: 'home',
-    target: '#helpBtn',
-    title: 'Central de Ajuda Sempre à Mão',
-    desc: 'Ficou alguma dúvida depois? Clique neste ícone <strong>?</strong> a qualquer momento para refazer o guia inicial, testar seu controle ou repetir este tour.'
-  }
-];
-
-function startTour(step = 0) {
-  if (state.playing.running) {
-    showToast('Feche o jogo antes de iniciar o tour interativo pela interface.');
-    return;
-  }
-  closeOnboarding(false);
-  closeHelpMenu();
-  closePresetMenu();
-  XCSelect.close();
-  state.tour.open = true;
-  state.tour.step = Math.max(0, Math.min(TOUR_STEPS.length - 1, step));
-  const ov = $('tourOverlay');
-  ov?.classList.add('open');
-  ov?.setAttribute('aria-hidden', 'false');
-  renderTourStep();
-}
-
-function closeTour(returnHome = true) {
-  if (!state.tour.open) return;
-  AudioEngine.playSfx('cancel', 0.72);
-  state.tour.open = false;
-  const ov = $('tourOverlay');
-  ov?.classList.remove('open');
-  ov?.setAttribute('aria-hidden', 'true');
-  if (returnHome && !state.playing.running) goScreen('home');
-  clearFocus();
-}
-
-function renderTourStep() {
-  if (!state.tour.open) return;
-  const idx = state.tour.step;
-  const s = TOUR_STEPS[idx];
-  if (!s) { closeTour(); return; }
-
-  goScreen(s.screen);
-  if (s.subtab) goSettingsSubtab(s.subtab);
-
-  $('tourStepTag').textContent = `DICA ${idx + 1} DE ${TOUR_STEPS.length}`;
-  $('tourTitle').textContent = s.title;
-  $('tourDesc').innerHTML = s.desc;
-  $('tourPrevBtn').classList.toggle('hidden', idx === 0);
-  $('tourNextBtn').textContent = idx === TOUR_STEPS.length - 1 ? 'Concluir tour' : 'Próximo →';
-  $('tourDots').innerHTML = TOUR_STEPS.map((_, i) => `<span class="tour-dot ${i === idx ? 'on' : ''}"></span>`).join('');
-
-  requestAnimationFrame(() => positionTourStep());
-}
-
-function positionTourStep() {
-  if (!state.tour.open) return;
-  const s = TOUR_STEPS[state.tour.step];
-  const target = s ? document.querySelector(s.target) : null;
-  const spot = $('tourSpotlight');
-  const card = $('tourCard');
-  if (!target || !spot || !card) return;
-
-  const winRect = $('win').getBoundingClientRect();
-  const r = target.getBoundingClientRect();
-  const k = winScale || 1;
-  const pad = 10;
-  const x = Math.max(8, (r.left - winRect.left) / k - pad);
-  const y = Math.max(8, (r.top - winRect.top) / k - pad);
-  const w = Math.min(1264 - x, r.width / k + pad * 2);
-  const h = Math.min(784 - y, r.height / k + pad * 2);
-
-  spot.style.left = `${x}px`;
-  spot.style.top = `${y}px`;
-  spot.style.width = `${w}px`;
-  spot.style.height = `${h}px`;
-
-  const cardW = 356;
-  const cardH = Math.max(200, card.offsetHeight || 215);
-  let cx, cy;
-
-  // Prefer right -> below -> left -> above within 1280x800 bounds
-  if (x + w + 18 + cardW <= 1260) {
-    cx = x + w + 18;
-    cy = Math.max(76, Math.min(776 - cardH, y));
-  } else if (y + h + 18 + cardH <= 776) {
-    cx = Math.max(24, Math.min(1260 - cardW, x + w - cardW));
-    cy = y + h + 18;
-  } else if (x - 18 - cardW >= 20) {
-    cx = x - 18 - cardW;
-    cy = Math.max(76, Math.min(776 - cardH, y));
-  } else {
-    cx = Math.max(24, Math.min(1260 - cardW, x));
-    cy = Math.max(76, y - cardH - 18);
-  }
-
-  card.style.left = `${cx}px`;
-  card.style.top = `${cy}px`;
 }
 
 // ==================== Event Wiring (Silent & Responsive) ====================
@@ -2236,32 +1481,15 @@ $('winMin').addEventListener('click', () => post({ t: 'win', a: 'min' }));
 $('winMax').addEventListener('click', () => post({ t: 'win', a: 'max' }));
 $('winClose').addEventListener('click', () => post({ t: 'win', a: 'close' }));
 
-// Help Menu & Onboarding / Tour Triggers
-$('helpBtn')?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  closePresetMenu();
-  XCSelect.close();
-  $('helpAnchor')?.classList.toggle('open');
-});
-$('helpMenu')?.addEventListener('click', (e) => e.stopPropagation());
-$('helpOpenWizard')?.addEventListener('click', () => openOnboarding(0));
-$('helpStartTour')?.addEventListener('click', () => startTour(0));
-$('helpOpenControls')?.addEventListener('click', () => openOnboarding(4));
-$('sysReopenOnboardingBtn')?.addEventListener('click', () => openOnboarding(0));
+$('helpBtn').addEventListener('click', () => Menu.open($('helpBtn'), [{ text: 'Controle e atalhos' }, { text: 'Guia inicial' }], i => openOnboarding(i ? 'install' : 'controls')));
 
-// Onboarding Wizard controls
-document.querySelectorAll('.ob-step').forEach(btn => {
-  btn.addEventListener('click', () => setOnboardingStep(Number(btn.dataset.obStep)));
+// The first guide
+$('obPrevBtn').addEventListener('click', () => moveOnboarding(-1));
+$('obNextBtn').addEventListener('click', () => {
+  if (state.onboarding.pane === obSteps().at(-1)) finishOnboarding();
+  else moveOnboarding(1);
 });
-$('obPrevBtn')?.addEventListener('click', () => setOnboardingStep(state.onboarding.step - 1));
-$('obNextBtn')?.addEventListener('click', () => {
-  if (state.onboarding.step < OB_STEP_COUNT - 1) setOnboardingStep(state.onboarding.step + 1);
-  else finishOnboarding(false);
-});
-$('obFinishTourBtn')?.addEventListener('click', () => finishOnboarding(true));
-$('obSkipBtn')?.addEventListener('click', () => {
-  closeOnboarding(isInstallReadyForOnboarding());
-});
+$('obSkipBtn').addEventListener('click', leaveOnboarding);
 
 $('obShowNupInstallerBtn')?.addEventListener('click', () => {
   state.onboarding.forceNupView = true;
@@ -2287,150 +1515,96 @@ $('obCancelInstallBtn')?.addEventListener('click', () => { AudioEngine.playSfx('
 $('obReadyPickFolderBtn')?.addEventListener('click', () => cmd('system.pickInstall'));
 $('obPickExistingFolderBtn')?.addEventListener('click', () => cmd('system.pickInstall'));
 $('obImportFileBtn')?.addEventListener('click', () => cmd('saves.import.pickFile'));
-$('obImportFolderBtn')?.addEventListener('click', () => cmd('saves.import.pickFolder'));
 $('obPadLockBtn')?.addEventListener('click', () => {
   state.onboarding.padTestLock = !state.onboarding.padTestLock;
   renderOnboardingControls();
 });
 
-// Spotlight Tour controls
-$('tourPrevBtn')?.addEventListener('click', () => {
-  state.tour.step = Math.max(0, state.tour.step - 1);
-  renderTourStep();
-});
-$('tourNextBtn')?.addEventListener('click', () => {
-  if (state.tour.step < TOUR_STEPS.length - 1) {
-    state.tour.step++;
-    renderTourStep();
-  } else {
-    closeTour(true);
-  }
-});
-$('tourSkipBtn')?.addEventListener('click', () => closeTour(true));
-window.addEventListener('resize', () => { if (state.tour.open) positionTourStep(); });
+// The lit plate of the first screen follows the pointer and the controller
+const light = el => { const li = el?.closest?.('.plates li'); if (li) [...li.parentElement.children].forEach(x => x.classList.toggle('on', x === li)); };
+document.querySelectorAll('.plates').forEach(ul => { light(ul.querySelector('.hex')); ul.addEventListener('pointerover', e => light(e.target)); });
+document.querySelector('[data-shelf]').addEventListener('click', () => window.libraryBack?.());
 
 document.querySelectorAll('[data-nav]').forEach(el => {
   el.addEventListener('click', () => goScreen(el.dataset.nav));
 });
 
 $('playBtn').addEventListener('click', () => {
-  closePresetMenu();
   if (state.install && !state.install.isReadyToPlay) {
     AudioEngine.playSfx('open', 0.8);
     state.onboarding.forceNupView = true;
-    openOnboarding(0);
+    openOnboarding('install');
     return;
   }
   AudioEngine.playSfx('play', 0.95);
   cmd('play');
 });
 
-function stepPreset(delta) {
-  if (!state.presets?.length || !state.config) return;
-  const idx = state.presets.findIndex(p => p.id === state.config.preset);
-  const next = state.presets[((idx < 0 ? 0 : idx) + delta + state.presets.length) % state.presets.length];
-  closePresetMenu();
-  AudioEngine.playSfx('cursor', 0.7);
-  cmd('preset.set', { id: next.id });
-}
-
-$('presetPrev').addEventListener('click', (e) => { e.stopPropagation(); stepPreset(-1); });
-$('presetNext').addEventListener('click', (e) => { e.stopPropagation(); stepPreset(1); });
-$('presetTrigger').addEventListener('click', (e) => {
-  e.stopPropagation();
-  closeHelpMenu();
-  XCSelect.close();
-  $('presetPicker').classList.toggle('open');
-});
-window.addEventListener('click', () => { closePresetMenu(); closeHelpMenu(); XCSelect.close(); });
-$('settingsBody')?.addEventListener('scroll', () => XCSelect.close(), { passive: true });
+$('profileChip').addEventListener('click', () => { goScreen('settings'); goSettingsSubtab('video'); });
 
 $('focusGameBtn').addEventListener('click', () => cmd('game.focus'));
 $('openSettingsWhilePlaying')?.addEventListener('click', () => goScreen('settings'));
-$('openLogWhilePlaying').addEventListener('click', () => cmd('open.log'));
 
 $('musicBtn').addEventListener('click', () => cmd('music.toggle'));
-$('homeTrackWhisper').addEventListener('click', () => cmd('music.toggle'));
 
 // Saves buttons
 $('savesOpenActive').addEventListener('click', () => cmd('open.folder', { what: 'saves' }));
-$('savesOpenBackups').addEventListener('click', () => cmd('open.folder', { what: 'backups' }));
 $('importSaveFileBtn').addEventListener('click', () => cmd('saves.import.pickFile'));
-$('importSaveFolderBtn').addEventListener('click', () => cmd('saves.import.pickFolder'));
 $('exportSaveBtn').addEventListener('click', () => cmd('saves.export'));
 
 // Mods buttons
 $('modsOpenLoc').addEventListener('click', () => cmd('open.folder', { what: 'localization' }));
 $('installModZipBtn').addEventListener('click', () => cmd('mods.install.pickZip'));
-$('installModFolderBtn').addEventListener('click', () => cmd('mods.install.pickFolder'));
+$('unburgerDownloadBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('mods.unburger.download'); });
+$('unburgerCancelBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cancel', 0.8); cmd('mods.unburger.cancel'); });
+$('unburgerRepoBtn')?.addEventListener('click', () => { AudioEngine.playSfx('open', 0.75); cmd('mods.unburger.openRepo'); });
 
 // Settings subtabs & controls
 document.querySelectorAll('[data-stab]').forEach(b => {
   b.addEventListener('click', () => goSettingsSubtab(b.dataset.stab));
 });
 
-document.querySelectorAll('[data-theme-pick]').forEach(b => {
-  b.addEventListener('click', () => {
-    AudioEngine.playSfx('decide', 0.8);
-    cmd('theme.set', { accent: b.dataset.themePick });
-  });
+$('cfgArt').addEventListener('change', e => cmd('theme.set', { accent: e.target.value }));
+$('cfgSound').addEventListener('change', e => { cmd('sound.set', { level: e.target.value }); setTimeout(() => AudioEngine.playSfx('cursor', 0.85), 60); });
+$('cfgTrack').addEventListener('change', e => {
+  const on = state.config.musicEnabled && state.config.soundLevel !== 'off';
+  if (e.target.value) cmd('music.track', { id: e.target.value });
+  if (!!e.target.value !== on) cmd('music.toggle');
 });
 
-document.querySelectorAll('[data-sound]').forEach(b => {
-  b.addEventListener('click', () => {
-    const lvl = b.dataset.sound;
-    cmd('sound.set', { level: lvl });
-    if (lvl !== 'off') setTimeout(() => AudioEngine.playSfx('cursor', 0.85), 40);
-  });
-});
-
-$('cfgMusicEnabled').addEventListener('change', () => {
+// Every setting is kept as soon as it changes, and only the one that changed is sent: what was set inside the game stays.
+function keep(ini, launcher) {
   AudioEngine.playSfx('cursor', 0.75);
-  cmd('music.toggle');
-});
+  cmd('settings.save', { ini, launcher });
+}
+const INI_CONTROLS = {
+  iniWindowMode: 'Display.window_mode', iniOutputRes: 'Display.output_resolution', iniLanguage: 'Display.language', iniDocked: 'Display.docked',
+  iniUpscale: 'Graphics.upscale', iniDlssPreset: 'Graphics.dlss_preset', iniResolution: 'Graphics.resolution', iniAnisotropy: 'Graphics.anisotropy',
+  iniSharpness: 'Graphics.upscale_sharpness', iniMipBias: 'Graphics.upscale_mip_bias', iniShadows: 'Graphics.shadows', iniVsync: 'Graphics.vsync',
+  iniTonemap: 'Graphics.tonemap', iniBloomMode: 'Graphics.bloom_mode', iniContactShadows: 'Graphics.contact_shadows', iniSunShafts: 'Graphics.sun_shafts',
+  iniShowFps: 'Performance.show_fps', iniAmiibo: 'Input.amiibo', iniDiscord: 'Network.discord_presence'
+};
+for (const [id, key] of Object.entries(INI_CONTROLS))
+  $(id).addEventListener('change', e => keep({ [key]: e.target.type === 'checkbox' ? (e.target.checked ? '1' : '0') : e.target.value }));
+$('cfgPreset').addEventListener('change', e => cmd('preset.set', { id: e.target.value }));
+$('cfgCustomFps').addEventListener('change', e => keep(undefined, { customXc2Fps: parseInt(e.target.value, 10) }));
+$('cfgXc2Distance').addEventListener('change', e => keep(undefined, { xc2Distance: e.target.value }));
+$('cfgOnLaunch').addEventListener('change', e => keep(undefined, { minimizeOnLaunch: e.target.value === 'min', closeAfterLaunch: e.target.value === 'close' }));
+$('cfgAutoCheckUpdates').addEventListener('change', e => keep(undefined, { autoCheckUpdates: e.target.checked }));
 
-$('saveSettingsBtn').addEventListener('click', () => {
-  AudioEngine.playSfx('decide', 0.85);
-  cmd('settings.save', {
-    ini: {
-      'Display.window_mode': $('iniWindowMode').value,
-      'Display.output_resolution': $('iniOutputRes').value,
-      'Display.language': $('iniLanguage').value,
-      'Display.docked': $('iniDocked').checked ? '1' : '0',
-      'Graphics.upscale': $('iniUpscale').value,
-      'Graphics.dlss_preset': $('iniDlssPreset').value,
-      'Graphics.resolution': $('iniResolution').value,
-      'Graphics.anisotropy': $('iniAnisotropy').value,
-      'Graphics.upscale_sharpness': $('iniSharpness').value,
-      'Graphics.upscale_mip_bias': $('iniMipBias').value,
-      'Graphics.shadows': $('iniShadows').checked ? '1' : '0',
-      'Graphics.vsync': $('iniVsync').checked ? '1' : '0',
-      'Graphics.tonemap': $('iniTonemap').value,
-      'Graphics.bloom_mode': $('iniBloomMode').value,
-      'Graphics.contact_shadows': $('iniContactShadows').checked ? '1' : '0',
-      'Graphics.gtao': $('iniGtao').checked ? '1' : '0',
-      'Graphics.env_shading': $('iniEnvShading').checked ? '1' : '0',
-      'Graphics.water_caustics': $('iniWaterCaustics').checked ? '1' : '0',
-      'Graphics.ssgi': $('iniSsgi').checked ? '1' : '0',
-      'Graphics.ssr': $('iniSsr').checked ? '1' : '0',
-      'Performance.show_fps': $('iniShowFps').checked ? '1' : '0',
-      'Input.amiibo': $('iniAmiibo').value,
-      'Network.discord_presence': $('iniDiscord').checked ? '1' : '0'
-    },
-    launcher: {
-      preset: $('cfgPreset').value,
-      customXc2Fps: parseInt($('cfgCustomFps').value, 10),
-      custom4kSelectiveScale: $('cfg4kScale').checked,
-      minimizeOnLaunch: $('cfgMinimizeLaunch').checked,
-      closeAfterLaunch: $('cfgCloseLaunch').checked,
-      autoCheckUpdates: $('cfgAutoCheckUpdates')?.checked ?? true
-    }
-  });
-});
+function fillLanguages() {
+  for (const id of ['cfgLanguage', 'obLanguage']) {
+    const el = $(id);
+    if (!el.options.length)
+      el.innerHTML = `<option value="auto">Automático</option>` + I18N.languages.map(([k, name]) => `<option value="${k}">${name}</option>`).join('');
+    setSelect(id, state.config?.language || 'auto');
+  }
+}
+for (const id of ['cfgLanguage', 'obLanguage'])
+  $(id).addEventListener('change', e => { AudioEngine.playSfx('decide', 0.8); cmd('language.set', { id: e.target.value }); });
 
-$('resetSettingsBtn').addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('settings.resetRecommended'); });
-$('rebuildShadersBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('shaders.rebuild'); });
-$('buildShaderCatalogBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('shaders.buildCatalog'); });
+$('resetSettingsBtn').addEventListener('click', e => { if (armed(e.currentTarget)) { AudioEngine.playSfx('decide', 0.8); cmd('settings.resetRecommended'); } });
+$('buildShaderCatalogBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd(state.install?.shaderCatalogCount > 0 ? 'shaders.rebuild' : 'shaders.buildCatalog'); });
 $('cancelShaderCatalogBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cancel', 0.8); cmd('shaders.cancelBuild'); });
 $('dlssDownloadBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.8); cmd('dlss.download'); });
 $('dlssPickLocalBtn')?.addEventListener('click', () => { AudioEngine.playSfx('open', 0.75); cmd('dlss.pickLocal'); });
@@ -2446,30 +1620,15 @@ $('topbarUpdateBtn')?.addEventListener('click', () => {
 $('updateCheckBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cursor', 0.8); cmd('update.check'); });
 $('updateApplyBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.85); cmd('update.apply'); });
 $('updateCancelBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cancel', 0.8); cmd('update.cancel'); });
-$('updateReleasesBtn')?.addEventListener('click', () => cmd('update.openReleases'));
 $('aotRecompileBtn')?.addEventListener('click', () => { AudioEngine.playSfx('decide', 0.85); cmd('aot.recompile'); });
-$('sysRefreshBtn').addEventListener('click', () => cmd('refresh'));
 $('sysOpenInstallBtn').addEventListener('click', () => cmd('open.folder', { what: 'install' }));
-$('sysOpenIniBtn').addEventListener('click', () => cmd('open.ini'));
-$('openLogFileBtn').addEventListener('click', () => cmd('open.log'));
-$('setupPickNupBtn')?.addEventListener('click', () => cmd('setup.pickNup'));
-$('setupStartBtn')?.addEventListener('click', () => {
-  const pre = state.setup?.preflight;
-  if (!pre?.nup?.nupPath) return;
-  AudioEngine.playSfx('decide', 0.85);
-  const forceAot = $('setupForceAot')?.checked ?? false;
-  cmd('setup.start', {
-    nupPath: pre.nup.nupPath,
-    targetDir: pre.targetInstallDir,
-    forceRecompileAot: forceAot
-  });
-});
+$('setupFromNupBtn').addEventListener('click', () => { state.onboarding.forceNupView = true; openOnboarding('install'); });
 $('setupCancelBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cancel', 0.8); cmd('setup.cancel'); });
 
 $('sysCopyReportBtn').addEventListener('click', async () => {
   const report = [
     '=== Xenoblade Chronicles 2 PC Edition — Diagnóstico ===',
-    `Instalação: ${state.install?.installDir} (${state.install?.modeLabel})`,
+    `Instalação: ${state.install?.installDir} (${state.install?.modeLabel}) | v${state.updater?.currentVersion} | ${I18N.lang}`,
     `Exe SHA-256: ${state.install?.exeShortHash} | AOT SHA-256: ${state.install?.aotShortHash}`,
     `GPU: ${state.hardware?.gpuName} (${state.hardware?.gpuVramGb} GB) | Monitor: ${state.hardware?.screenWidth}x${state.hardware?.screenHeight}@${state.hardware?.monitorRefreshHz}Hz`,
     `Disco: C:${state.hardware?.freeCDriveGb} GiB | ${state.hardware?.installDriveLetter} ${state.hardware?.freeInstallDriveGb} GiB`,
@@ -2478,7 +1637,7 @@ $('sysCopyReportBtn').addEventListener('click', async () => {
   ].join('\n');
   try {
     await navigator.clipboard.writeText(report);
-    showToast('Diagnóstico copiado para a área de transferência.');
+    showToast('Diagnóstico copiado.');
   } catch {
     showToast('Não foi possível copiar o diagnóstico.', true);
   }
@@ -2497,15 +1656,15 @@ let dragDepth = 0;
 window.addEventListener('dragenter', (e) => {
   e.preventDefault();
   dragDepth++;
-  if (state.onboarding.open && state.onboarding.step === 0) {
-    $('dropTitle').textContent = 'Solte o pacote .nup para instalar';
-    $('dropDesc').textContent = 'Pacote Xenoblade Chronicles 2 Switch 2 Edition 3.0.1 (.nup)';
-  } else if (state.onboarding.open && state.onboarding.step === 3) {
-    $('dropTitle').textContent = 'Solte o save para importar';
-    $('dropDesc').textContent = 'Arquivo bf2savefile.sav ou pasta do save (backup automático garantido)';
+  if (state.onboarding.open && state.onboarding.pane === 'install') {
+    $('dropTitle').textContent = 'Solte para instalar';
+    $('dropDesc').textContent = 'Arquivo .nup da Switch 2 Edition 3.0.1';
+  } else if (state.onboarding.open && state.onboarding.pane === 'saves') {
+    $('dropTitle').textContent = 'Solte para importar';
+    $('dropDesc').textContent = 'Arquivo bf2savefile.sav';
   } else {
     $('dropTitle').textContent = 'Solte para importar';
-    $('dropDesc').textContent = 'Arquivo de save, pacote .zip de tradução/mod ou pacote .nup do jogo';
+    $('dropDesc').textContent = 'Save .sav, mod .zip ou jogo .nup';
   }
   $('dropOverlay').classList.add('on');
 });
@@ -2527,23 +1686,21 @@ window.addEventListener('drop', (e) => {
 });
 
 // ==================== Keyboard & Gamepad Spatial Navigation ====================
+// A switch is a hidden checkbox: what counts on screen is the switch itself
+const box = el => (el.closest('.switch') || el).getBoundingClientRect();
 function visibleFocusables() {
   let list;
-  if (state.tour.open) {
-    list = [...document.querySelectorAll('#tourOverlay [data-f]')];
-  } else if (state.onboarding.open) {
-    list = [...document.querySelectorAll('#onboardingOverlay [data-f]')];
-  } else if ($('helpAnchor')?.classList.contains('open')) {
-    list = [...document.querySelectorAll('#helpMenu [data-f]')];
+  if (state.onboarding.open) {
+    list = [...document.querySelectorAll('#obStepper [data-f], .ob-pane.on [data-f], .page-foot [data-f]')];
   } else {
     const activeScreen = document.querySelector('.screen.active');
     if (!activeScreen) return [];
     list = [
-      ...document.querySelectorAll('.topbar [data-f]'),
+      ...document.querySelectorAll('#topbar [data-f]'),
       ...activeScreen.querySelectorAll('[data-f]')
     ];
   }
-  return list.filter(el => !el.disabled && el.offsetParent !== null && el.getBoundingClientRect().width > 0);
+  return list.filter(el => !el.disabled && el.tagName !== 'SELECT' && el.offsetParent !== null && box(el).width > 0);
 }
 
 function clearFocus() {
@@ -2556,29 +1713,31 @@ function setFocus(el) {
   if (!el) return;
   state.focusedEl = el;
   el.classList.add('kbd-focus');
-  el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  (el.closest('.row') || el).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  guide(el);
+  light(el);
 }
 
 function moveFocus(dir) {
+  if (Menu.isOpen()) { if (dir === 'up' || dir === 'down') Menu.step(dir === 'up' ? -1 : 1); return; }
+  if ((dir === 'left' || dir === 'right') && XCSelect.stepAt(state.focusedEl, dir === 'left' ? -1 : 1)) return;
   const items = visibleFocusables();
   if (items.length === 0) return;
   if (!state.focusedEl || !items.includes(state.focusedEl)) {
-    const preferred = state.tour.open
-      ? $('tourNextBtn')
-      : state.onboarding.open
+    const preferred = state.onboarding.open
         ? $('obNextBtn')
         : (document.querySelector('.screen.active #playBtn') || items[0]);
     setFocus(preferred && items.includes(preferred) ? preferred : items[0]);
     return;
   }
-  const cur = state.focusedEl.getBoundingClientRect();
+  const cur = box(state.focusedEl);
   const cx = cur.left + cur.width / 2;
   const cy = cur.top + cur.height / 2;
 
   let best = null, bestScore = Infinity;
   for (const el of items) {
     if (el === state.focusedEl) continue;
-    const r = el.getBoundingClientRect();
+    const r = box(el);
     const dx = (r.left + r.width / 2) - cx;
     const dy = (r.top + r.height / 2) - cy;
     let primary = 0, perp = 0;
@@ -2586,24 +1745,31 @@ function moveFocus(dir) {
     if (dir === 'left')  { if (dx >= -10) continue; primary = -dx; perp = Math.abs(dy); }
     if (dir === 'down')  { if (dy <= 10) continue; primary = dy; perp = Math.abs(dx); }
     if (dir === 'up')    { if (dy >= -10) continue; primary = -dy; perp = Math.abs(dx); }
-    const score = primary + perp * 2.4;
+    // What is on the same line, or in the same column, comes before anything nearer in a diagonal
+    const level = dir === 'up' || dir === 'down' ? r.left < cur.right && r.right > cur.left : r.top < cur.bottom && r.bottom > cur.top;
+    const score = primary + perp * 2.4 + (level ? 0 : 5000);
     if (score < bestScore) { bestScore = score; best = el; }
   }
+  if (dir === 'left' && state.focusedEl.closest('#settingsBody') && !(bestScore < 5000 && $('settingsBody').contains(best))) best = document.querySelector('[data-stab].on');
   if (best) {
     setFocus(best);
     AudioEngine.playSfx('cursor', 0.55);
   }
 }
 
+// One step back: from a setting to its section, from a page to the first screen, from there to the collection
+function stepBack() {
+  const inside = state.screen === 'settings' && state.focusedEl?.closest('#settingsBody');
+  if (inside) { setFocus(document.querySelector('[data-stab].on')); return; }
+  if (state.screen === 'home') { window.libraryBack?.(); return; }
+  const from = state.screen;
+  goScreen(state.playing.running ? 'playing' : 'home');
+  if (state.gamepadMode) setFocus(document.querySelector(`#homeList [data-nav="${from}"]`) || $('playBtn'));
+}
 const navOrder = ['home', 'saves', 'mods', 'settings'];
 function cycleNav(delta) {
-  if (state.tour.open) {
-    const next = Math.max(0, Math.min(TOUR_STEPS.length - 1, state.tour.step + delta));
-    if (next !== state.tour.step) { state.tour.step = next; renderTourStep(); }
-    return;
-  }
   if (state.onboarding.open) {
-    setOnboardingStep(state.onboarding.step + delta);
+    moveOnboarding(delta);
     return;
   }
   if (state.playing.running) return;
@@ -2614,34 +1780,21 @@ function cycleNav(delta) {
 
 window.addEventListener('focus', () => { state.windowFocused = true; });
 window.addEventListener('blur', () => { state.windowFocused = false; clearFocus(); });
-window.addEventListener('mousedown', () => clearFocus());
+window.addEventListener('mousedown', () => { clearFocus(); state.gamepadMode = false; $('inputHint').hidden = true; });
 window.addEventListener('keydown', (e) => {
-  if (!state.windowFocused || document.hidden) return;
+  if (document.body.classList.contains('tr-open') || !state.windowFocused || document.hidden) return;
   if (e.key === 'Escape') {
-    if (state.tour.open) { closeTour(true); return; }
-    if ($('helpAnchor')?.classList.contains('open')) { closeHelpMenu(); return; }
-    if ($('presetPicker')?.classList.contains('open') || XCSelect.isOpen()) {
-      closePresetMenu();
-      XCSelect.close();
-      return;
-    }
     if (state.onboarding.open) {
       if (state.onboarding.padTestLock) {
         state.onboarding.padTestLock = false;
         renderOnboardingControls();
         return;
       }
-      if (state.config?.onboardingCompleted) {
-        closeOnboarding(false);
-      }
+      leaveOnboarding();
       return;
     }
   }
-  if (state.tour.open) {
-    if (e.key === 'ArrowRight') { e.preventDefault(); $('tourNextBtn')?.click(); return; }
-    if (e.key === 'ArrowLeft' && state.tour.step > 0) { e.preventDefault(); $('tourPrevBtn')?.click(); return; }
-  }
-  if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT')) {
+  if (document.activeElement && document.activeElement.matches('input[type=text]')) {
     if (e.key === 'Escape') document.activeElement.blur();
     return;
   }
@@ -2649,16 +1802,17 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') { e.preventDefault(); moveFocus('left'); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); moveFocus('down'); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); moveFocus('up'); }
-  else if (e.key === 'Enter' && state.focusedEl) { e.preventDefault(); state.focusedEl.click(); }
-  else if (e.key === 'Escape' && state.screen !== 'home') {
-    goScreen(state.playing.running ? 'playing' : 'home');
-  }
+  else if (e.key === 'Enter' && state.focusedEl) { e.preventDefault(); if(!e.repeat) state.focusedEl.click(); }
+  else if (e.key === 'Escape') stepBack();
 });
 
 // Gamepad polling loop (XInput / DualSense / Switch Pro)
 // Strictly paused whenever the launcher loses Win32/DOM focus, is hidden, or the game is running.
 (function initGamepadLoop() {
+  if (window.launcherPreview) return;
   const prev = {};
+  let armedPad = null;
+  window.addEventListener('blur', () => { armedPad = null; resetPrev(); });
   let lastAxisTs = 0;
 
   function resetPrev() {
@@ -2666,9 +1820,10 @@ window.addEventListener('keydown', (e) => {
   }
 
   function poll() {
-    const gameRunning = !!state.playing?.running;
+    const gameRunning = !!state.playing?.running || !!document.querySelector('#trilogy.in-game:not([hidden])');
     const canReadGamepad = state.windowFocused && document.hasFocus() && !document.hidden && !gameRunning;
     if (!canReadGamepad) {
+      armedPad = null;
       resetPrev();
       requestAnimationFrame(poll);
       return;
@@ -2676,8 +1831,24 @@ window.addEventListener('keydown', (e) => {
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = pads && [...pads].find(p => p && p.connected);
+    // On connection or refocus, require a neutral sample before accepting any button.
+    if (!gp) armedPad = null;
+    if (gp && armedPad !== gp.index) {
+      resetPrev();
+      if (!gp.buttons.some(b=>b.pressed) && Math.abs(gp.axes[0]||0)<.5 && Math.abs(gp.axes[1]||0)<.5)
+        armedPad=gp.index;
+      requestAnimationFrame(poll);
+      return;
+    }
 
-    if (state.onboarding.open && state.onboarding.step === 4) {
+    if (document.body.classList.contains('tr-open')) {
+      window.libraryPad?.(gp);
+      resetPrev();
+      requestAnimationFrame(poll);
+      return;
+    }
+    if (window.libraryRelease?.(gp)) { requestAnimationFrame(poll); return; }
+    if (state.onboarding.open && state.onboarding.pane === 'controls') {
       updateGamepadTester(gp || null);
     }
 
@@ -2685,11 +1856,11 @@ window.addEventListener('keydown', (e) => {
       if (!state.gamepadMode) {
         state.gamepadMode = true;
         const hint = $('inputHint');
-        hint.innerHTML = `<span><kbd>D-Pad</kbd> Navegar</span><span><kbd>A</kbd> Confirmar</span><span><kbd>B</kbd> Voltar</span><span><kbd>LB</kbd><kbd>RB</kbd> Abas</span>`;
-        hint.classList.add('on');
+        hint.innerHTML = `<span><kbd>A</kbd> Confirmar</span><span><kbd>B</kbd> Voltar</span><span><kbd>LB</kbd><kbd>RB</kbd> Abas</span>`;
+        hint.hidden = false;
       }
 
-      if (state.onboarding.open && state.onboarding.step === 4 && state.onboarding.padTestLock) {
+      if (state.onboarding.open && state.onboarding.pane === 'controls' && state.onboarding.padTestLock) {
         requestAnimationFrame(poll);
         return;
       }
@@ -2706,18 +1877,16 @@ window.addEventListener('keydown', (e) => {
       if (edge('lb', btn(4))) cycleNav(-1);
       if (edge('rb', btn(5))) cycleNav(1);
       if (edge('a', btn(0))) {
-        if (state.focusedEl) state.focusedEl.click();
+        if (Menu.isOpen()) Menu.choose();
+        else if (state.focusedEl) state.focusedEl.click();
         else moveFocus('down');
       }
       if (edge('b', btn(1))) {
-        if (state.tour.open) closeTour(true);
-        else if ($('helpAnchor')?.classList.contains('open')) closeHelpMenu();
+        if (Menu.isOpen()) Menu.close();
         else if (state.onboarding.open) {
-          if (state.onboarding.step > 0) setOnboardingStep(state.onboarding.step - 1);
-          else if (state.config?.onboardingCompleted) closeOnboarding(false);
-        } else if (state.screen !== 'home') {
-          goScreen(state.playing.running ? 'playing' : 'home');
-        }
+          if (obSteps().indexOf(state.onboarding.pane) > 0) moveOnboarding(-1);
+          else leaveOnboarding();
+        } else stepBack();
       }
     }
     requestAnimationFrame(poll);
@@ -2735,12 +1904,11 @@ if (window.chrome && window.chrome.webview) {
 
     if (m.t === 'state') {
       const prevRomfs = lastMediaRomfs;
-      for (const k of ['config', 'install', 'hardware', 'recommendation', 'presets', 'launchPlan', 'bgmTracks', 'saves', 'mods', 'ini', 'steam', 'setup', 'dlss', 'shaderBuild', 'updater', 'playing', 'logs']) {
+      for (const k of ['config', 'install', 'hardware', 'recommendation', 'presets', 'launchPlan', 'bgmTracks', 'saves', 'mods', 'ini', 'steam', 'setup', 'dlss', 'unburger', 'shaderBuild', 'updater', 'playing', 'logs']) {
         if (m[k] !== undefined) state[k] = m[k];
       }
       if (m.playing?.running) {
         closeOnboarding(false);
-        closeTour(false);
         if (state.screen !== 'playing' && state.screen !== 'settings') goScreen('playing');
       }
       renderAll();
@@ -2753,10 +1921,10 @@ if (window.chrome && window.chrome.webview) {
         lastMediaRomfs = false;
       }
 
-      if (!state.onboarding.autoOpenedOnce && !state.onboarding.open && state.config && state.install && !state.playing.running) {
+      if (!document.body.classList.contains('tr-open') && !state.onboarding.autoOpenedOnce && !state.onboarding.open && state.config && state.install && !state.playing.running) {
         state.onboarding.autoOpenedOnce = true;
         if (!state.config.onboardingCompleted || !state.install.isReadyToPlay) {
-          openOnboarding(0);
+          openOnboarding('install');
         }
       }
     } else if (m.t === 'setupProgress') {
@@ -2768,12 +1936,16 @@ if (window.chrome && window.chrome.webview) {
       state.dlssProgress = m;
       if (m.isDone) state.dlss = { running: false };
       renderDlssAndShaderControls(state.install, state.hardware);
-      if (state.onboarding.open && state.onboarding.step === 1) renderOnboardingOptCards(state.hardware, state.install);
+      if (state.onboarding.open && state.onboarding.pane === 'graphics') renderOnboardingOptCards(state.hardware, state.install);
+    } else if (m.t === 'unburgerProgress') {
+      state.unburgerProgress = m;
+      if (m.isDone) state.unburger = { running: false };
+      renderUnburgerControls();
     } else if (m.t === 'shaderProgress') {
       state.shaderProgress = m;
       if (m.isDone) state.shaderBuild = { running: false };
       renderDlssAndShaderControls(state.install, state.hardware);
-      if (state.onboarding.open && state.onboarding.step === 1) renderOnboardingOptCards(state.hardware, state.install);
+      if (state.onboarding.open && state.onboarding.pane === 'graphics') renderOnboardingOptCards(state.hardware, state.install);
     } else if (m.t === 'updateProgress') {
       state.updateProgress = m;
       if (m.isDone && state.updater) state.updater.applying = false;
@@ -2783,15 +1955,18 @@ if (window.chrome && window.chrome.webview) {
       if (!state.windowFocused) clearFocus();
     } else if (m.t === 'go' && m.s) {
       goScreen(m.s);
+    } else if (m.t === 'lang') {
+      I18N.use(m.lang, m.dict);
+      renderAll();
     } else if (m.t === 'toast') {
       showToast(m.text, m.error, m.sfx || null);
     } else if (m.t === 'max') {
-      $('winMax').innerHTML = m.on
-        ? `<svg viewBox="0 0 12 12"><rect x="2" y="3.5" width="6.5" height="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4 3.5V2h6v6H8.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`
-        : `<svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
+      $('maxIcon').setAttribute('href', m.on ? '#i-restore' : '#i-max');
+      $('winMax').title = m.on ? 'Restaurar' : 'Maximizar';
+      $('winMax').setAttribute('aria-label', $('winMax').title);
     }
   });
 }
 
 // Signal host that the page is ready
-post({ t: 'ready' });
+// Collection opens first. XC2 starts its own setup and audio only when selected.

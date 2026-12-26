@@ -1,5 +1,11 @@
 # Building from Source
 
+Starting with v0.6.0, a single runtime binary (`runtime/xenoblade2.exe`) runs both Xenoblade Chronicles 2 and 3 and includes the recompiler. The full source code, build script, and flags are inside the `engine/` directory of `XC2Recomp-v0.6.0-sources.tar.gz` on the [Releases page](https://github.com/nyx2sw/XC2Recomp/releases). The launcher validates the engine binary by SHA-256 in `launcher/Core/Trilogy.cs`, so update the hash there if you compile your own build.
+
+The Brazilian Portuguese localization files for Xenoblade 3 (`launcher/support/xc3/xc3-ptbr.bin` and `xc3-ptbr-jp.bin`) are not committed to this repo. They are bundled in the same sources tarball; without them, the launcher still builds and runs fine, just without the XC3 PT-BR option.
+
+Note for packaging: each GitHub release must have only one `.zip` asset, since launchers up to v0.2.8 auto-update from the first `.zip` they find.
+
 ## Prerequisites (Windows x64)
 
 - **.NET 10 SDK** (for `Xenoblade2Launcher.exe` and `XC2.Core.Tests`)

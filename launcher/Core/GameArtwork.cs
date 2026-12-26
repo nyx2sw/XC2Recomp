@@ -201,20 +201,20 @@ public sealed class GameArtwork
     /// <summary>
     /// Pre-decodes high-priority launcher textures on a background thread so screens appear instantly.
     /// </summary>
-    public void WarmupAsync()
+    public Task WarmupAsync()
     {
-        if (!IsAvailable) return;
-        _ = Task.Run(() =>
+        if (!IsAvailable) return Task.CompletedTask;
+        return Task.Run(() =>
         {
             try
             {
                 string[] priorityArt =
                 [
-                    "keyart_bg", "logo_official", "crystal", "menu_bg",
-                    "torna_bg", "logo_torna", "save_rex"
+                    "logo_official", "logo_torna", "small_keyart_bg", "small_torna_bg", "small_dlc_battle",
+                    "small_dlc_blades", "small_dlc_items", "small_dlc_quests", "small_dlc_crest"
                 ];
                 foreach (var k in priorityArt) GetArtPng(k);
-                foreach (var ic in new[] { "cristal", "salvar", "bolsa", "opcoes", "tela", "livros" })
+                foreach (var ic in new[] { "configuracoes" })
                     GetIconPng(ic);
             }
             catch (Exception ex)
@@ -224,10 +224,15 @@ public sealed class GameArtwork
         });
     }
 
+    /// <summary>Forget the index of the game's archive. It is read again if a picture is still missing.</summary>
+    public void Release() { lock (archiveLock) archive = null; }
+
     // ==================== Artwork & Icon Recipes ====================
 
     RgbaImage? RenderArt(string key) => key switch
     {
+        // the small ones the lists show, so a page of them does not open seven full pictures
+        _ when key.StartsWith("small_") => ResizeMaxWidth(RenderArt(key[6..]), 360),
         "keyart_bg" => ResizeMaxWidth(DecodeWilay("/menu/image/dlc3_mnu105_bg_image.wilay"), 1920),
         "torna_bg"  => ResizeMaxWidth(DecodeWilay("/menu/image/mnu105_bg_image_05.wilay"), 1920),
         "title_bg"  => RenderTitleBg(),

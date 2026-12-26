@@ -691,6 +691,8 @@ static void draw_values(CPU *c) {
       param = n < 0 ? staged[i]
                     : (portuguese ? settings[i].pt_values[n]
                                   : settings[i].en_values[n]);
+      if (i == 0 && n < 0 && !strcmp(staged[0], "en-unburger"))
+        param = "EN (Unburger)";
       if (i == UPSCALE_PRESET) {
         int um = choice(UPSCALE_MODE);
         if (um == 4)
@@ -1055,7 +1057,10 @@ static void poll(void) {
         }
         host->write_setting(settings[i].key, pending[i]);
         if (i == 0)
-          host->write_setting("language", pending[0][0] ? "17" : "1");
+          host->write_setting("language",
+                              !strcmp(pending[0], "en-unburger")
+                                  ? "0"
+                                  : (!strncmp(pending[0], "pt-br", 5) ? "17" : "1"));
         changed_restart |= settings[i].restart;
         mask |= (1ull << i);
         applied++;
@@ -1093,7 +1098,7 @@ snx_native_ui_open(const SnxNativeUiHost *api) {
     if (settings[i].key)
       host->read_setting(settings[i].key, current[i], 32);
   portuguese = !strncmp(current[0], "pt-br", 5);
-  jp_names = !strcmp(current[0], "pt-br-jp");
+  jp_names = !strcmp(current[0], "pt-br-jp") || !strcmp(current[0], "en-unburger");
   GuestFn hooks[] = {init_hook,   category_hook,   panel_hook,
                      update_hook, destructor_hook, deleting_hook};
   for (int i = 0; i < 6; i++) {

@@ -1,41 +1,86 @@
-# Xenoblade Chronicles 2: PC Edition
+# Xenoblade PC Edition
 
-[Read this in English](#english)
+**Port não oficial de Xenoblade para PC.** &nbsp;·&nbsp; [English](#english)
 
-Criamos o XC2Recomp para jogar **Xenoblade Chronicles 2 — Nintendo Switch 2 Edition** no Windows, com tradução para português do Brasil e opções de gráficos dentro do próprio jogo. Você traz uma cópia extraída do seu jogo, e o launcher cuida da primeira instalação.
+Esse projeto começou só com o Xenoblade 2, porque eu queria jogar o game no PC rodando liso e com imagem nítida. Acabei expandindo a ideia pra trilogia toda: agora é um launcher só reunindo os três jogos na mesma tela.
 
-## Como jogar
+## Como está cada jogo
 
-1. Baixe o ZIP portátil para Windows na [página de releases](https://github.com/nyx2sw/XC2Recomp/releases/latest) e extraia em uma pasta num disco com pelo menos **40 GiB livres**.
-2. Abra `Xenoblade2Launcher.exe` e selecione o arquivo `.nup` da **Nintendo Switch 2 Edition 3.0.1** que você extraiu do seu jogo.
-3. Inicie a instalação e deixe o launcher preparar o jogo. Se o pacote incluir *Torna: The Golden Country* ou outros extras, o launcher prepara esse conteúdo também.
+| Jogo | Situação |
+|---|---|
+| **Xenoblade Chronicles 2** e *Torna* | Jogável, com tradução PT-BR |
+| **Xenoblade Chronicles 3** e *Futuro Redimido* | Jogável, com tradução PT-BR (novidade da 0.6.0) |
+| **Xenoblade Chronicles: Definitive Edition** | Já aparece no launcher, mas ainda não fiz o port |
 
-Você vai precisar de Windows 10 ou 11 de 64 bits, um processador com AVX2 e FMA, drivers gráficos com suporte a Vulkan e o Microsoft Edge WebView2 Runtime.
+O projeto usa as edições de Switch 2 dos jogos. **Os jogos não vêm inclusos aqui:** você precisa usar a sua própria cópia (`.nup`).
 
-Se você já tem o jogo instalado, pode atualizar pelo próprio launcher. Seus saves e configurações ficam na instalação.
+## Onde roda
 
-## O que dá para ajustar
+- **Windows 10 e 11:** Xenoblade 2 e 3, na versão mais recente.
+- **Linux:** Xenoblade 2 pela [versão 0.2.8](https://github.com/nyx2sw/XC2Recomp/releases/tag/v0.2.8). Ainda estou preparando o launcher novo e o Xenoblade 3 para Linux.
+- **GPU:** NVIDIA, AMD e Intel.
+- **CPU:** Intel ou AMD com AVX2 (basicamente de 2013 pra cá).
 
-- **Idioma.** Jogue em português com os nomes ocidentais, como Pyra e Mythra, ou com os nomes japoneses, como Homura e Hikari. Você também pode voltar ao texto original pelo launcher.
-- **Imagem e desempenho.** Abra as Configurações de PC em **Sistema → Opções** para ajustar a resolução (até 4K), o limite de FPS e a qualidade de imagem. As opções de DLSS, DLAA, FSR e XeSS dependem do hardware e da configuração. Em **Configurações → Vídeo** no launcher, você pode preparar os shaders com antecedência para reduzir engasgos durante o jogo.
-- **Saves e atalhos.** O launcher faz backup dos saves, importa saves compatíveis, adiciona um atalho à Steam e pode mostrar no Discord o que você está jogando.
+Como eu testo quase tudo no meu PC com placa NVIDIA, se você rodar em AMD ou Intel e puder [abrir uma issue](https://github.com/nyx2sw/XC2Recomp/issues) contando como ficou, ajuda demais.
+
+## Desempenho
+
+Foi onde gastei mais tempo mexendo. Os jogos originais foram feitos pra 30 ou 60 FPS, mas no PC dá pra ir bem além disso. No meu setup (Ryzen 7 5700X3D + RTX 5070) em 1440p, o Xenoblade 2 costuma passar de 120 FPS e o 3 fica entre 100 e 120 FPS em áreas abertas.
+
+Se o seu PC for mais modesto, o launcher detecta a sua placa e já sugere uma configuração equilibrada. A ideia aqui é só melhorar nitidez e fluidez, mantendo o visual original dos jogos como eles são.
+
+## Tradução em português
+
+- **Xenoblade 2:** tradução completa para PT-BR, podendo escolher entre os nomes ocidentais (Pyra, Mythra) ou os originais em japonês (Homura, Hikari).
+- **Xenoblade 3:** tradução completa da campanha e de *Futuro Redimido* (diálogos e menus), também com opção de nomes ocidentais (Teach, Juniper) ou japoneses (Shidou, Yuzuriha).
+- Dá pra trocar os nomes ou voltar ao idioma original a qualquer momento. No 3, dá pra mudar isso inclusive dentro do jogo, em **Opções › PC**.
+- A interface do launcher tem suporte a português, inglês, espanhol, francês, alemão, italiano e japonês.
+
+## Como instalar e jogar
+
+1. Baixe o `win-x64.zip` na [página de Releases](https://github.com/nyx2sw/XC2Recomp/releases/latest) e extraia em uma pasta. Reserve cerca de 45 GB livres para cada jogo que for instalar.
+2. Abra o `Xenoblade2Launcher.exe` e selecione o jogo.
+3. O instalador vai pedir o arquivo `.nup` da sua cópia e cuida do resto em alguns minutos. Se precisar fechar no meio, ele retoma de onde parou quando você abrir de novo.
+
+Na primeira vez, o Windows pode mostrar o aviso do SmartScreen porque o executável não tem assinatura digital.
+
+## Já usa uma versão antiga?
+
+**Não precisa baixar tudo de novo.** Basta abrir o launcher antigo que ele avisa da atualização e faz o update sozinho, mantendo seus saves, configurações e jogos intactos.
+
+Depois de atualizar, entre em **Configurações › Sistema** e clique em **Compilar de novo**. Isso leva alguns minutos e ativa as melhorias de desempenho novas no Xenoblade 2.
+
+No Linux, continue na 0.2.8 por enquanto.
 
 ## English
 
-XC2Recomp brings **Xenoblade Chronicles 2 — Nintendo Switch 2 Edition** to Windows with an in-game PC settings menu and a Brazilian Portuguese translation. You can also play with the game's original text.
+**Unofficial PC port project for the Xenoblade series.**
 
-1. Extract the portable Windows ZIP from the [latest release](https://github.com/nyx2sw/XC2Recomp/releases/latest) to a drive with at least **40 GiB free**.
-2. Open `Xenoblade2Launcher.exe`, select your own **Switch 2 Edition 3.0.1 `.nup`** dump, and start the setup. The launcher also sets up *Torna: The Golden Country* and other add-ons included in your dump.
-3. Once you're in the game, open **System → Options** for PC graphics settings. The launcher can prepare shaders ahead of time to help reduce stutter and can install updates while keeping your saves and settings.
+I started this project just for Xenoblade 2 because I wanted to play it on PC with clean visuals and a smooth framerate. Over time it grew into a unified launcher built for the whole trilogy.
 
-You'll need 64-bit Windows 10 or 11, an AVX2/FMA-capable CPU, Vulkan drivers, and the Microsoft Edge WebView2 Runtime.
+| Game | Status |
+|---|---|
+| **Xenoblade Chronicles 2** & *Torna* | Playable |
+| **Xenoblade Chronicles 3** & *Future Redeemed* | Playable (new in 0.6.0) |
+| **Xenoblade Chronicles: Definitive Edition** | Listed in the launcher, port not started yet |
 
-The launcher can also import compatible saves, add a Steam shortcut, and share what you're playing on Discord. Graphics options include up to 4K and DLSS, DLAA, FSR and XeSS on compatible setups.
+These ports target the Switch 2 editions. **No game files are included:** you need to provide your own `.nup` dump.
 
-## Código, créditos e licenças / Source and credits
+- **Windows 10 / 11:** Xenoblade 2 and 3 via the latest release.
+- **Linux:** Xenoblade 2 via [v0.2.8](https://github.com/nyx2sw/XC2Recomp/releases/tag/v0.2.8). Support for XC3 and the new launcher on Linux is still in progress.
+- **GPU:** NVIDIA, AMD, and Intel. I do almost all of my testing on NVIDIA, so if you're on AMD or Intel, [let me know](https://github.com/nyx2sw/XC2Recomp/issues) how it runs.
+- **CPU:** Intel or AMD with AVX2 (roughly 2013 or newer).
 
-O XC2Recomp é um projeto independente e sem fins comerciais, feito por fãs. O port usa uma versão adaptada do [ScarletNX](https://github.com/scarletnx/ScarletNX), que deriva do SwitchRecomp da MZ Labs.
+**How to play:** download `win-x64.zip` from the [latest release](https://github.com/nyx2sw/XC2Recomp/releases/latest), extract it, run `Xenoblade2Launcher.exe`, and pick a game. The setup wizard will ask for your `.nup` file and handle the rest (and if you close it halfway through, it picks up where it left off). Make sure you have around 45 GB free per game.
 
-Para compilar o launcher, o runtime e as extensões, siga o [guia de compilação / build guide](BUILDING.md). O launcher, as extensões e as ferramentas deste repositório seguem a [GPL-3.0-ou-posterior](LICENSE). O SwitchRecomp usa a [Apache License 2.0](LICENSE.apache). As atribuições estão no [NOTICE](NOTICE).
+**Updating from an older version?** Just open your existing launcher. It will detect the update and install it automatically while keeping your saves, settings, and games untouched. After updating, go to **Settings › System** and click **Compile again** to enable the new performance improvements in Xenoblade 2. On Linux, stay on 0.2.8 for now.
 
-XC2Recomp is an independent, non-commercial fan project built on a fork of ScarletNX, which comes from MZ Labs' SwitchRecomp. The build guide, licenses and attribution are linked above.
+The launcher UI supports English, Portuguese, Spanish, French, German, Italian, and Japanese. Both games also include an optional Brazilian Portuguese translation (with either Western or Japanese names), alongside all of the games' original languages.
+
+## Créditos / Credits
+
+Projeto pessoal de fã, sem fins comerciais e sem vínculo com a Nintendo ou a Monolith Soft. Todos os jogos e marcas pertencem a elas. / Non-commercial solo fan project, not affiliated with Nintendo or Monolith Soft. All games and trademarks belong to their respective owners.
+
+O motor é baseado em uma versão modificada do [ScarletNX](https://github.com/scarletnx/ScarletNX), que deriva do **SwitchRecomp by MZ Labs**. / The engine is based on a modified [ScarletNX](https://github.com/scarletnx/ScarletNX), derived from **SwitchRecomp by MZ Labs**.
+
+Licenças / Licenses: [GPL 3.0](LICENSE) · [Apache 2.0](LICENSE.apache) · [NOTICE](NOTICE) · [Como compilar / Building](BUILDING.md)

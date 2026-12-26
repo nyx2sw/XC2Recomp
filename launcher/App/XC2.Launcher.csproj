@@ -8,9 +8,12 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
-    <Version>0.2.2</Version>
-    <Product>Xenoblade Chronicles 2: PC Edition Launcher</Product>
+    <Version>0.6.0</Version>
+    <Product>Xenoblade Chronicles Collection</Product>
     <Deterministic>true</Deterministic>
+    <!-- A program that mostly waits: one quiet collector that keeps little, instead of several that keep a lot -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
     <PathMap>$(MSBuildProjectDirectory)=/src/launcher/App</PathMap>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('..\..\assets\visual_kit\01_atalhos\xc2_pc_cristal.ico')">..\..\assets\visual_kit\01_atalhos\xc2_pc_cristal.ico</ApplicationIcon>
@@ -21,9 +24,10 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Not compressed: a compressed one is unpacked into memory and stays there, some 50 MB for as long as it is open -->
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
-    <PublishReadyToRun>false</PublishReadyToRun>
+    <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,6 +38,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="..\ui\**\*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- What only Xenoblade 3 needs. Launchers through 0.2.x update themselves without knowing this folder, so it travels inside -->
+    <EmbeddedResource Include="..\support\xc3\**\*" LogicalName="xc3/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OriginalMenuOverlayDir)' != ''">
+    <EmbeddedResource Include="$(OriginalMenuOverlayDir)/base_archive.txt" LogicalName="pc_ui/original_menu/base_archive.txt" />
+    <EmbeddedResource Include="$(OriginalMenuOverlayDir)/romfs/bf2.arh" LogicalName="pc_ui/original_menu/romfs/bf2.arh" />
+    <EmbeddedResource Include="$(OriginalMenuOverlayDir)/romfs/bf2.ard.append" LogicalName="pc_ui/original_menu/romfs/bf2.ard.append" />
   </ItemGroup>
 </Project>
