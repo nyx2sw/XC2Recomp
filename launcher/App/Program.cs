@@ -22,10 +22,17 @@ internal static class Program
             LauncherUpdater.WaitForPreviousProcess(prevPid);
 
         // Single-instance guard (bypassed only during automated screenshot QA if needed)
-        using var mutex = new Mutex(true, @"Local\XC2PCEditionLauncherSingleInstance", out bool isFirst);
+        string mutexName = PlatformFiles.IsLinux
+            ? "XC2PCEditionLauncherSingleInstance"
+            : @"Local\XC2PCEditionLauncherSingleInstance";
+        using var mutex = new Mutex(true, mutexName, out bool isFirst);
         if (!isFirst && !shotMode)
         {
+#if XC2_LINUX
+            LinuxHost.RequestActivation();
+#else
             FocusExistingLauncher();
+#endif
             return 0;
         }
 
@@ -41,9 +48,14 @@ internal static class Program
         catch (Exception ex)
         {
             LauncherLog.Write($"update recovery: {ex.Message}");
+#if XC2_LINUX
+            Console.Error.WriteLine(Lang.T(ex.Message));
+#else
             MessageBoxW(IntPtr.Zero, Lang.T(ex.Message), Lang.T("Recuperação da atualização"), 0x10);
+#endif
             return 4;
         }
+#if !XC2_LINUX
         if (WinHost.RuntimeVersion() == null)
         {
             MessageBoxW(IntPtr.Zero,
@@ -52,14 +64,19 @@ internal static class Program
             return 3;
         }
 
+#endif
         var config = LauncherConfig.Load();
         var content = new Content();
-        var host = new WinHost(content, LauncherPaths.WebViewDataDir, devTools);
+#if XC2_LINUX
+        ILauncherHost host = new LinuxHost(content, LauncherPaths.WebViewDataDir, devTools);
+#else
+        ILauncherHost host = new WinHost(content, LauncherPaths.WebViewDataDir, devTools);
+#endif
         host.PageScript = () => Lang.PageScript(config.Language);
         var backend = new Backend(host, content, projectRoot, config, updatedVersion);
 
         host.Message += backend.OnMessage;
-        LauncherLog.Write($"startup: v{LauncherUpdater.CurrentVersion}, root={projectRoot}, webview2={WinHost.RuntimeVersion()}");
+        LauncherLog.Write($"startup: v{LauncherUpdater.CurrentVersion}, root={projectRoot}, host={(PlatformFiles.IsLinux ? "Chromium" : "WebView2")}");
 
         host.Run();
         return 0;
@@ -81,6 +98,7 @@ internal static class Program
         return null;
     }
 
+#if !XC2_LINUX
     static void FocusExistingLauncher()
     {
         var h = FindWindowW("XC2PCLauncherWindow", null);
@@ -96,4 +114,5 @@ internal static class Program
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int MessageBoxW(IntPtr h, string text, string caption, uint type);
+#endif
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Reflection;
@@ -70,7 +71,7 @@ public static class LauncherUpdater
 
     static readonly string[] UpdatablePcUiFiles =
     [
-        "native_ui.dll", "presence.dll", "presence_names.tsv", ..OriginalMenuFiles
+        PlatformFiles.NativeUi, PlatformFiles.Presence, "presence_names.tsv", ..OriginalMenuFiles
     ];
 
     static readonly string[] UpdatableBundledPacks = ["pt-br", "pt-br-jp"];
@@ -198,7 +199,7 @@ public static class LauncherUpdater
         }
     }
 
-    public static UpdateCheckResult ParseReleaseJson(string json, string currentVersion)
+    public static UpdateCheckResult ParseReleaseJson(string json, string currentVersion, bool? linux = null)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -229,7 +230,19 @@ public static class LauncherUpdater
                 {
                     if (!string.IsNullOrWhiteSpace(au)) checksumAssets.TryAdd(an, au);
                 }
-                else if (an.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                else if ((linux ?? PlatformFiles.IsLinux) &&
+                         an.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) &&
+                         an.Contains("linux-x64", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrEmpty(assetUrl))
+                    {
+                        assetName = an;
+                        assetUrl = au;
+                        assetSize = sz;
+                    }
+                }
+                else if (!(linux ?? PlatformFiles.IsLinux) && an.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                         !an.Contains("linux-", StringComparison.OrdinalIgnoreCase))
                 {
                     if (an.Contains("win-x64", StringComparison.OrdinalIgnoreCase) ||
                         an.Contains("XC2Recomp", StringComparison.OrdinalIgnoreCase))
@@ -318,13 +331,13 @@ public static class LauncherUpdater
         if (GameRunner.IsGameRunning())
             throw new InvalidOperationException("Feche o jogo primeiro.");
         if (string.IsNullOrWhiteSpace(release.AssetUrl))
-            throw new InvalidOperationException("A versão encontrada não possui pacote .zip para Windows x64.");
+            throw new InvalidOperationException("A versão encontrada não possui pacote para este sistema.");
         if (string.IsNullOrWhiteSpace(release.ChecksumsUrl))
-            throw new InvalidDataException("A versão não publicou um manifesto SHA-256 para o pacote Windows x64.");
+            throw new InvalidDataException("A versão não publicou um manifesto SHA-256 para o pacote deste sistema.");
 
         string updatesRoot = Path.Combine(LauncherPaths.DataDir, "updates");
         string safeTag = SanitizeTag(release.LatestTag);
-        string zipPath = Path.Combine(updatesRoot, $"{safeTag}_{Environment.ProcessId}.zip.tmp");
+        string zipPath = Path.Combine(updatesRoot, $"{safeTag}_{Environment.ProcessId}.download");
         string stageDir = Path.Combine(updatesRoot, $"stage_{safeTag}_{Environment.ProcessId}");
         Directory.CreateDirectory(updatesRoot);
 
@@ -388,7 +401,11 @@ public static class LauncherUpdater
             onProgress?.Invoke(new UpdateProgress("Extraindo arquivos", 80,
                 "Extraindo nova versão em área temporária..."));
 
-            await Task.Run(() => ExtractZipSafe(zipPath, stageDir, ct), ct);
+            await Task.Run(() =>
+            {
+                if (PlatformFiles.IsLinux) ExtractTarGzSafe(zipPath, stageDir, ct);
+                else ExtractZipSafe(zipPath, stageDir, ct);
+            }, ct);
 
             // 5. Commit the launcher and runtime together, with recovery on failure.
             onProgress?.Invoke(new UpdateProgress("Aplicando atualização", 90,
@@ -405,6 +422,41 @@ public static class LauncherUpdater
         {
             TryDeleteFile(zipPath);
             TryDeleteDir(stageDir);
+        }
+    }
+
+    public static void ExtractTarGzSafe(string archivePath, string destDir, CancellationToken ct = default)
+    {
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destDir)) + Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(root);
+        using var file = File.OpenRead(archivePath);
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var reader = new TarReader(gzip);
+        while (reader.GetNextEntry() is { } entry)
+        {
+            ct.ThrowIfCancellationRequested();
+            string target = Path.GetFullPath(Path.Combine(root, entry.Name));
+            if (entry.EntryType == TarEntryType.Directory && target == Path.TrimEndingDirectorySeparator(root))
+                continue;
+            if (!target.StartsWith(root, PlatformFiles.PathComparison))
+                throw new InvalidDataException($"Caminho fora do pacote: {entry.Name}");
+            if (entry.EntryType == TarEntryType.Directory)
+            {
+                Directory.CreateDirectory(target);
+                continue;
+            }
+            if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+                throw new InvalidDataException($"Tipo de entrada inválido: {entry.Name}");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using (var stream = File.Open(target, FileMode.CreateNew, FileAccess.Write))
+                entry.DataStream?.CopyTo(stream);
+            if (OperatingSystem.IsLinux())
+            {
+                const UnixFileMode ordinary = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+                    UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+                File.SetUnixFileMode(target, entry.Mode & ordinary | UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
         }
     }
 
@@ -448,10 +500,10 @@ public static class LauncherUpdater
         using var transaction = new UpdateFileTransaction(projectRoot);
         string pkgRoot = ResolvePackageRoot(extractedRoot);
         string srcRuntime = Path.Combine(pkgRoot, "runtime");
-        string srcLauncher = Path.Combine(pkgRoot, "Xenoblade2Launcher.exe");
+        string srcLauncher = Path.Combine(pkgRoot, PlatformFiles.Launcher);
 
         if (!Directory.Exists(srcRuntime) && !File.Exists(srcLauncher))
-            throw new InvalidDataException("O pacote baixado não contém Xenoblade2Launcher.exe nem pasta runtime/.");
+            throw new InvalidDataException($"O pacote baixado não contém {PlatformFiles.Launcher} nem pasta runtime/.");
 
         int filesUpdated = 0;
         int addedHints = 0;
@@ -485,7 +537,7 @@ public static class LauncherUpdater
 
         // 3. Update active game install directory (e.g. games/) while strictly preserving user data
         if (Directory.Exists(srcRuntime) && Directory.Exists(normInstall) &&
-            !normInstall.Equals(dstPortableRuntime, StringComparison.OrdinalIgnoreCase))
+            !normInstall.Equals(dstPortableRuntime, PlatformFiles.PathComparison))
         {
             var (n, added, total) = PlanRuntimeUpdates(transaction, srcRuntime, normInstall, isGameInstallDir: true, onlyChanged: false);
             filesUpdated += n;
@@ -499,19 +551,33 @@ public static class LauncherUpdater
                 totalHints = File.ReadLines(hintsPath).Count(l => !string.IsNullOrWhiteSpace(l));
         }
 
-        // 4. Replace Xenoblade2Launcher.exe safely (Windows allows renaming a running .exe in the same directory)
+        // 4. Replace the running launcher with an atomic rename in the same directory
         bool launcherReplaced = false;
         string? newLauncherPath = null;
         if (allowSelfReplace && File.Exists(srcLauncher) && !string.IsNullOrWhiteSpace(runningLauncherExePath))
         {
             string targetExe = Path.GetFullPath(runningLauncherExePath);
-            if (Path.GetFileName(targetExe).Equals("Xenoblade2Launcher.exe", StringComparison.OrdinalIgnoreCase) &&
+            if (Path.GetFileName(targetExe).Equals(PlatformFiles.Launcher, PlatformFiles.PathComparison) &&
                 File.Exists(targetExe))
             {
                 transaction.Copy(srcLauncher, targetExe, launcher: true);
                 launcherReplaced = true;
                 newLauncherPath = targetExe;
                 filesUpdated++;
+            }
+        }
+
+        if (PlatformFiles.IsLinux)
+        {
+            string srcHost = Path.Combine(pkgRoot, "linux-host");
+            string dstHost = Path.Combine(normProject, "linux-host");
+            if (Directory.Exists(srcHost))
+            {
+                foreach (var file in Directory.EnumerateFiles(srcHost, "*", SearchOption.AllDirectories))
+                {
+                    transaction.Copy(file, Path.Combine(dstHost, Path.GetRelativePath(srcHost, file)));
+                    filesUpdated++;
+                }
             }
         }
 
@@ -553,9 +619,11 @@ public static class LauncherUpdater
                 CopyIfNeeded(file, Path.Combine(destination, Path.GetRelativePath(source, file)));
         }
 
-        CopyIfNeeded(Path.Combine(srcRuntime, "xenoblade2.exe"), Path.Combine(targetDir, "xenoblade2.exe"));
-        foreach (string dll in UpdatableRuntimeDlls)
+        CopyIfNeeded(Path.Combine(srcRuntime, PlatformFiles.Game), Path.Combine(targetDir, PlatformFiles.Game));
+        foreach (string dll in PlatformFiles.IsLinux ? new[] { PlatformFiles.Zstd, PlatformFiles.DlssBridge } : UpdatableRuntimeDlls)
             CopyIfNeeded(Path.Combine(srcRuntime, dll), Path.Combine(targetDir, dll));
+        if (PlatformFiles.IsLinux)
+            CopyDirectory(Path.Combine(srcRuntime, "lib"), Path.Combine(targetDir, "lib"));
 
         string srcHints = Path.Combine(srcRuntime, "xenoblade2.hints");
         string dstHints = Path.Combine(targetDir, "xenoblade2.hints");
@@ -591,12 +659,12 @@ public static class LauncherUpdater
         string normProject = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot));
         string normInstall = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir));
         string srcRuntime = Path.Combine(normProject, "runtime");
-        if (openOriginalMenuResource != null && File.Exists(Path.Combine(srcRuntime, "xenoblade2.exe")))
+        if (openOriginalMenuResource != null && File.Exists(Path.Combine(srcRuntime, PlatformFiles.Game)))
             RestoreBundledOriginalMenu(normProject, srcRuntime, openOriginalMenuResource);
 
         using var transaction = new UpdateFileTransaction(normProject);
-        if (!File.Exists(Path.Combine(srcRuntime, "xenoblade2.exe")) || !Directory.Exists(normInstall) ||
-            normInstall.Equals(srcRuntime, StringComparison.OrdinalIgnoreCase))
+        if (!File.Exists(Path.Combine(srcRuntime, PlatformFiles.Game)) || !Directory.Exists(normInstall) ||
+            normInstall.Equals(srcRuntime, PlatformFiles.PathComparison))
             return (0, 0);
 
         var (updated, addedHints, _) = PlanRuntimeUpdates(transaction, srcRuntime, normInstall, isGameInstallDir: true, onlyChanged: true);
@@ -686,7 +754,7 @@ public static class LauncherUpdater
 
     static string ResolvePackageRoot(string extractedRoot)
     {
-        if (File.Exists(Path.Combine(extractedRoot, "Xenoblade2Launcher.exe")) ||
+        if (File.Exists(Path.Combine(extractedRoot, PlatformFiles.Launcher)) ||
             Directory.Exists(Path.Combine(extractedRoot, "runtime")))
             return extractedRoot;
 

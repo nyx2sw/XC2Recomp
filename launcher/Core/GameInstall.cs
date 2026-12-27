@@ -76,9 +76,9 @@ public static class GameInstall
                 {
                     if (Directory.Exists(Path.Combine(dir.FullName, "games", "xenoblade2_data")) ||
                         Directory.Exists(Path.Combine(dir.FullName, "work", "test", "xenoblade2_data")) ||
-                        File.Exists(Path.Combine(dir.FullName, "runtime", "xenoblade2.exe")) ||
-                        File.Exists(Path.Combine(dir.FullName, "runtime", "scarletnx.exe")) ||
-                        File.Exists(Path.Combine(dir.FullName, "games", "xenoblade2.exe")) ||
+                        File.Exists(Path.Combine(dir.FullName, "runtime", PlatformFiles.Game)) ||
+                        File.Exists(Path.Combine(dir.FullName, "runtime", PlatformFiles.Compiler)) ||
+                        File.Exists(Path.Combine(dir.FullName, "games", PlatformFiles.Game)) ||
                         File.Exists(Path.Combine(dir.FullName, "launcher", "XC2.Launcher.sln")))
                     {
                         return dir.FullName;
@@ -95,8 +95,8 @@ public static class GameInstall
         var list = new List<string>();
         var prodDir = Path.Combine(projectRoot, "games");
         var testDir = Path.Combine(projectRoot, "work", "test");
-        if (File.Exists(Path.Combine(prodDir, "xenoblade2.exe"))) list.Add(prodDir);
-        if (File.Exists(Path.Combine(testDir, "xenoblade2.exe"))) list.Add(testDir);
+        if (File.Exists(Path.Combine(prodDir, PlatformFiles.Game))) list.Add(prodDir);
+        if (File.Exists(Path.Combine(testDir, PlatformFiles.Game))) list.Add(testDir);
         if (list.Count == 0)
         {
             if (Directory.Exists(prodDir)) list.Add(prodDir);
@@ -108,7 +108,7 @@ public static class GameInstall
     public static string ResolveInstallDir(LauncherConfig config, string projectRoot)
     {
         if (!string.IsNullOrWhiteSpace(config.InstallPath) &&
-            File.Exists(Path.Combine(config.InstallPath, "xenoblade2.exe")))
+            File.Exists(Path.Combine(config.InstallPath, PlatformFiles.Game)))
         {
             return config.InstallPath;
         }
@@ -119,8 +119,8 @@ public static class GameInstall
 
     public static InstallStatus Inspect(string installDir, string projectRoot, bool computeHashes = false)
     {
-        var exePath = Path.Combine(installDir, "xenoblade2.exe");
-        var aotPath = Path.Combine(installDir, "xenoblade2_code.dll");
+        var exePath = Path.Combine(installDir, PlatformFiles.Game);
+        var aotPath = Path.Combine(installDir, PlatformFiles.Aot);
         var iniPath = Path.Combine(installDir, "xenoblade2.ini");
         var dataDir = Path.Combine(installDir, "xenoblade2_data");
         var romfsDir = Path.Combine(dataDir, "romfs");
@@ -135,8 +135,8 @@ public static class GameInstall
         bool hasExe = File.Exists(exePath);
         bool hasAot = File.Exists(aotPath);
         bool hasRomfs = File.Exists(Path.Combine(romfsDir, "bf2.ard"));
-        bool hasDlss = File.Exists(Path.Combine(installDir, "nvngx_dlss.dll")) &&
-                       File.Exists(Path.Combine(installDir, "snx_dlss.dll"));
+        bool hasDlss = File.Exists(Path.Combine(installDir, PlatformFiles.DlssLibrary)) &&
+                       File.Exists(Path.Combine(installDir, PlatformFiles.DlssBridge));
         string? dlssVersion = hasDlss ? DlssDownloader.GetInstalledVersion(installDir) : null;
         bool hasNacp = File.Exists(nacpPath) || File.Exists(Path.Combine(dataDir, "control.nacp"));
         bool hasIni = File.Exists(iniPath);

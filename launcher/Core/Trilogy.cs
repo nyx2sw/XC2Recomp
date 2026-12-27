@@ -34,15 +34,15 @@ public sealed class Trilogy
 
     static bool Real(string file) => File.Exists(file) && new FileInfo(file).Length > 0;
     static bool InstalledDe(string? path) => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)
-        && Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase)
-        && !new[]{"xenoblade2launcher.exe","xenoblade2.exe","xenoblade3.exe"}.Contains(Path.GetFileName(path),StringComparer.OrdinalIgnoreCase)
+        && (PlatformFiles.IsLinux || Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        && !new[]{PlatformFiles.Launcher,PlatformFiles.Game,PlatformFiles.Three}.Contains(Path.GetFileName(path),StringComparer.OrdinalIgnoreCase)
         && Real(path);
 
     public static bool InstalledXc3(string? root)
     {
         if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)) return false;
-        return new[]{ @"runtime\xenoblade3.exe", "xenoblade3.ini", "xenoblade3_code.dll", "xenoblade3.abi",
-            @"xenoblade3_data\exefs\main", @"xenoblade3_data\addons\010074f013263009.romfs" }.All(p => Real(Path.Combine(root,p)));
+        return new[]{ "runtime/"+PlatformFiles.Three, "xenoblade3.ini", PlatformFiles.ThreeAot, "xenoblade3.abi",
+            "xenoblade3_data/exefs/main", "xenoblade3_data/addons/010074f013263009.romfs" }.All(p => Real(Path.Combine(root,p)));
     }
     string ThirdRoot()
     {
@@ -71,7 +71,7 @@ public sealed class Trilogy
         }
         var dir = ThirdRoot();
         bool present = InstalledXc3(dir);
-        var running = Active("xenoblade3.exe");
+        var running = Active(PlatformFiles.Three);
         VideoProfile? profile = null;
         if (present)
         {
@@ -242,7 +242,7 @@ public sealed class Trilogy
         if (id==First) return new ProcessStartInfo(prefs.DeExe){WorkingDirectory=info.Folder, UseShellExecute=false};
         string dir=info.Folder;
         string runtime=Path.Combine(dir,"runtime");
-        var start=new ProcessStartInfo(Path.Combine(runtime,"xenoblade3.exe")){WorkingDirectory=runtime,UseShellExecute=false};
+        var start=new ProcessStartInfo(Path.Combine(runtime,PlatformFiles.Three)){WorkingDirectory=runtime,UseShellExecute=false};
         start.ArgumentList.Add("--game="+Path.Combine(dir,"xenoblade3"));
         var graphics=CollectionGraphics.LaunchValues(prefs.Xc3Launch);
         // the farther scenery comes in files of its own: without them the game's distances, not a refusal
@@ -254,7 +254,7 @@ public sealed class Trilogy
         foreach(var setting in CollectionGraphics.OriginalLighting)
             start.ArgumentList.Add("--"+setting);
         bool present = graphics["discord_presence"]=="1" &&
-            Real(Path.Combine(dir,"xenoblade3_data","pc_ui","presence.dll"));
+            Real(Path.Combine(dir,"xenoblade3_data","pc_ui",PlatformFiles.Presence));
         start.ArgumentList.Add("--discord_presence="+(present ? "1" : "0"));
         start.Environment.Remove("SNX_MARINE_TITLE");
         if (present) start.Environment["SNX_MARINE_TITLE"]="xc3";
@@ -285,6 +285,7 @@ public sealed class Trilogy
             const string maeLean = "5785356CA4C3CB1C475900C1CA9AC0C06105D62D7D41D978AACA298F9F74CD09";
             const string maeBoth = "5221B51AB629B5EE286C716F949DD5FBEF364F53D6B424680A71334DAFF6DACE"; // the one engine for both games, with the generator inside
             const string maeAny = "E12FE8503AAC33EB267D74C7B626B4BB9394013645E096E05B353E85AEE9A257"; // the same source for every processor from 2013 on: what the package takes to other computers
+            const string maeLinux = "0DB282277B4752A532D1CE90CF2242E470E0ECD9906C9B54E394117092D99307"; // the same source, for Linux
             const string maeFigures2 = "5B3B840C2726BFE967A4B3D992A1B28107209AA0BE817073C4D019252966E90B";
             const string maeFigures = "D90C1B58F8F2A2C59D75BCD26DF27519FA30F1F65506C035C684055162C63F47";
             const string maeDynamic = "0FF8FA007E5C48B4B932D42FF4EDCE0296C9C4639FDF1380F9DAFCFC01F0A364";
@@ -303,6 +304,7 @@ public sealed class Trilogy
             const string maeSmooth = "767D42353DA9301D9FA4974240FBDE33E1F732888987A2BDF80D6EC49E390997";
             const string maeGeometryHdr = "BEF6A68B5C7EF32F9746F646E2F0A5CCBC8DED300DF5FC8206FA7D3FA8350245";
             string buildHash = Convert.ToHexString(SHA256.HashData(game));
+            if (buildHash == maeLinux) buildHash = maeAny; // it does what that one does
             // Occlusion and short sun shadows computed from the scene, in place of the game's own. Older builds
             // give these two values another meaning, so they stay off there.
             if (buildHash is (maeLight or maeRays or maeClouds or maeSparks or maeTravel or maeCatalog or maeHidden or maeBanners or maeDynamic or maeFigures or maeFigures2 or maeLean or maeBoth or maeAny) && graphics["contact_light"] == "natural")

@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    Copyright 2026 the ScarletNX contributors */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 /* Discord Rich Presence 2.0 for Xenoblade Chronicles 2 (Switch 2 Edition 3.0.1
    with 100% live engine memory reads + Switch 1 v2.1.0 fallback).
-   Talks directly to Discord's local pipe (discord-ipc-N): no SDK, read-only
+   Talks directly to Discord's local socket (discord-ipc-N): no SDK, read-only
    memory reads on a lowest-priority background thread, zero full-RAM scanning
    on 3.0.1 so gameplay frames never stall. */
 #include "runtime/native_ui.h"
@@ -10,15 +13,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <windows.h>
+#include <stdatomic.h>
+#include "presence_platform.h"
 
 static const SnxNativeUiHost *host;
 static const char default_client_id[] = "1565188165587828832";
 static char client_id[24];
 static long long started; /* Unix seconds when the game started */
-static volatile LONG enabled;
-static volatile LONG portuguese; /* 0 = EN, 1 = PT-BR, 2 = PT-BR (JP names) */
-static HANDLE pipe = INVALID_HANDLE_VALUE;
+static _Atomic int enabled;
+static _Atomic int portuguese; /* 0 = EN, 1 = PT-BR, 2 = PT-BR (JP names) */
+static DiscordSocket ipc_socket = DISCORD_INVALID;
 static unsigned nonce;
 
 /* Live tracked world & party state (owned by worker thread) */
@@ -81,20 +85,15 @@ typedef struct {
 static Name *names;
 static int name_count;
 
-static int lang_mode(void) { return (int)InterlockedCompareExchange(&portuguese, 0, 0); }
+static int lang_mode(void) { return (int)atomic_load(&portuguese); }
 static int is_pt(void) { return lang_mode() != 0; }
 
 static void load_names(void) {
-  char path[MAX_PATH];
-  HMODULE self;
-  if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          (LPCSTR)(void *)load_names, &self))
+  char path[4096];
+  if (!platform_module_path((void *)load_names, path, sizeof path))
     return;
-  DWORD n = GetModuleFileNameA(self, path, sizeof path);
-  char *slash = strrchr(path, '\\');
-  if (!n || n >= sizeof path || !slash ||
-      (size_t)(slash + 1 - path) + sizeof "presence_names.tsv" > sizeof path)
+  char *slash = strrchr(path, PLATFORM_PATH_SEPARATOR);
+  if (!slash || (size_t)(slash + 1 - path) + sizeof "presence_names.tsv" > sizeof path)
     return;
   strcpy(slash + 1, "presence_names.tsv");
   FILE *f = fopen(path, "rb");
@@ -204,16 +203,13 @@ static u32 candidate_time[8];
 static int candidate_count;
 static u64 known[16];
 static u32 known_time[16];
-static ULONGLONG known_written[16];
+static uint64_t known_written[16];
 static int known_count;
 static int trusted;
 
 static int peek(u64 guest, void *out, size_t size) {
-  SIZE_T got;
-  return guest >= AS_BASE && guest + size <= AS_SIZE &&
-         ReadProcessMemory(GetCurrentProcess(), host->memory + guest, out, size,
-                           &got) &&
-         got == size;
+  return guest >= AS_BASE && guest <= AS_SIZE && size <= AS_SIZE - guest &&
+         platform_read_guest(host->memory + guest, out, size);
 }
 static u32 peek32(u64 guest) {
   u32 v = 0;
@@ -474,47 +470,68 @@ static int is_save(u64 save) {
       return 0;
   return 1;
 }
+enum { SCAN_TAIL = SAVE_DRIVERS + DRIVER_SIZE + DRIVER_ID + 2 };
+static void scan_region(u8 *start, u8 *end, u8 *buffer) {
+  for (u8 *chunk = start; (size_t)(end - chunk) >= SAVE_SPAN && candidate_count < 8;) {
+    size_t available = (size_t)(end - chunk);
+    size_t want = available < SCAN_CHUNK + SCAN_TAIL ? available : SCAN_CHUNK + SCAN_TAIL;
+    u64 guest = (u64)(chunk - host->memory);
+    if (peek(guest, buffer, want)) {
+      for (size_t at = 0; at + SCAN_TAIL <= want && at < SCAN_CHUNK; at += 8) {
+        u16 first, second;
+        memcpy(&first, buffer + at + SAVE_DRIVERS + DRIVER_ID, 2);
+        memcpy(&second, buffer + at + SAVE_DRIVERS + DRIVER_SIZE + DRIVER_ID, 2);
+        if (first == 1 && second == 2 && is_save(guest + at) && candidate_count < 8) {
+          candidates[candidate_count] = guest + at;
+          candidate_time[candidate_count++] = peek32(guest + at + SAVE_PLAY_TIME);
+        }
+      }
+    }
+    if (available <= SCAN_CHUNK)
+      break;
+    chunk += SCAN_CHUNK;
+    platform_sleep(0);
+  }
+}
+
 static void scan(void) {
-  enum { TAIL = SAVE_DRIVERS + DRIVER_SIZE + DRIVER_ID + 2 };
   static u8 *buffer;
-  if (!buffer && !(buffer = malloc(SCAN_CHUNK + TAIL)))
+  if (!buffer && !(buffer = malloc(SCAN_CHUNK + SCAN_TAIL)))
     return;
   candidate_count = 0;
-  for (u8 *p = host->memory + AS_BASE;
-       p < host->memory + AS_SIZE && candidate_count < 8;) {
+  u8 *lo = host->memory + AS_BASE;
+  u8 *hi = host->memory + AS_SIZE;
+#ifdef _WIN32
+  for (u8 *p = lo; p < hi && candidate_count < 8;) {
     MEMORY_BASIC_INFORMATION m;
     if (!VirtualQuery(p, &m, sizeof m))
       break;
     u8 *end = (u8 *)m.BaseAddress + m.RegionSize;
-    int usable = m.State == MEM_COMMIT && m.Type == MEM_PRIVATE &&
-                 !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
-                 m.RegionSize >= SAVE_SPAN;
-    for (u8 *chunk = usable ? p : end; chunk + SAVE_SPAN <= end;
-         chunk += SCAN_CHUNK) {
-      u64 guest = (u64)(chunk - host->memory);
-      size_t want = (size_t)(end - chunk) < SCAN_CHUNK + TAIL
-                        ? (size_t)(end - chunk)
-                        : SCAN_CHUNK + TAIL;
-      if (!peek(guest, buffer, want))
-        continue;
-      for (size_t at = 0; at + TAIL <= want && at < SCAN_CHUNK; at += 8) {
-        u16 first, second;
-        memcpy(&first, buffer + at + SAVE_DRIVERS + DRIVER_ID, 2);
-        memcpy(&second, buffer + at + SAVE_DRIVERS + DRIVER_SIZE + DRIVER_ID,
-               2);
-        if (first == 1 && second == 2 && is_save(guest + at) &&
-            candidate_count < 8) {
-          candidates[candidate_count] = guest + at;
-          candidate_time[candidate_count++] =
-              peek32(guest + at + SAVE_PLAY_TIME);
-        }
-      }
-      Sleep(0);
-    }
+    if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE &&
+        !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
+      scan_region(p, end < hi ? end : hi, buffer);
     p = end;
   }
+#else
+  FILE *maps = fopen("/proc/self/maps", "r");
+  if (!maps)
+    return;
+  char line[512];
+  while (candidate_count < 8 && fgets(line, sizeof line, maps)) {
+    unsigned long long first, last;
+    char access[5];
+    if (sscanf(line, "%llx-%llx %4s", &first, &last, access) != 3 ||
+        access[0] != 'r' || access[1] != 'w' || access[3] != 'p' ||
+        first >= (uintptr_t)hi || last <= (uintptr_t)lo)
+      continue;
+    u8 *begin = first > (uintptr_t)lo ? (u8 *)(uintptr_t)first : lo;
+    u8 *end = last < (uintptr_t)hi ? (u8 *)(uintptr_t)last : hi;
+    scan_region(begin, end, buffer);
+  }
+  fclose(maps);
+#endif
 }
-static ULONGLONG next_scan;
+static uint64_t next_scan;
 static void track_legacy_save(void) {
   if (live_gd_ok)
     return;
@@ -522,14 +539,14 @@ static void track_legacy_save(void) {
     host->log("the game's save data moved; looking for it again");
     live = next_scan = 0;
   }
-  if (GetTickCount64() < next_scan)
+  if (platform_ticks() < next_scan)
     return;
-  next_scan = GetTickCount64() + (live ? 120000 : 30000);
+  next_scan = platform_ticks() + (live ? 120000 : 30000);
   char line[200];
   u64 before = live;
-  ULONGLONG begun = GetTickCount64();
+  uint64_t begun = platform_ticks();
   scan();
-  ULONGLONG now = GetTickCount64(), newest = 0;
+  uint64_t now = platform_ticks(), newest = 0;
   int had_known = known_count > 0;
   for (int i = 0; i < candidate_count; i++) {
     int k = 0;
@@ -567,7 +584,7 @@ static void track_legacy_save(void) {
   snprintf(line, sizeof line,
            "scan: %d save blocks in %llu ms; using %llx: map jump %u, "
            "leader %u, play time %u h",
-           candidate_count, (unsigned long long)(GetTickCount64() - begun),
+           candidate_count, (unsigned long long)(platform_ticks() - begun),
            (unsigned long long)live, live ? peek32(live + SAVE_MAP_JUMP) : 0,
            live ? peek32(live + SAVE_PARTY_LEADER) : 0,
            live ? peek32(live + SAVE_PLAY_TIME) >> 12 : 0);
@@ -681,49 +698,41 @@ static void describe(char *json, size_t cap) {
 
 static int send_frame(unsigned op, const char *json, unsigned length) {
   char frame[2048];
-  DWORD written;
   if (length > sizeof frame - 8)
     return 0;
   memcpy(frame, &op, 4);
   memcpy(frame + 4, &length, 4);
   memcpy(frame + 8, json, length);
-  return WriteFile(pipe, frame, 8 + length, &written, NULL) &&
-         written == 8 + length;
+  return platform_write(ipc_socket, frame, 8 + length);
 }
 static int read_frame(char *body, unsigned cap, unsigned *length) {
   unsigned head[2], kept = 0;
-  DWORD got;
-  if (!ReadFile(pipe, head, 8, &got, NULL) || got != 8)
+  if (!platform_read(ipc_socket, head, sizeof head) || head[1] > 1048576)
     return -1;
-  for (unsigned left = head[1]; left; left -= got) {
+  for (unsigned left = head[1]; left;) {
     char chunk[512];
-    if (!ReadFile(pipe, chunk, left < sizeof chunk ? left : sizeof chunk, &got,
-                  NULL) ||
-        !got)
+    unsigned got = left < sizeof chunk ? left : sizeof chunk;
+    if (!platform_read(ipc_socket, chunk, got))
       return -1;
     unsigned copy = got < cap - 1 - kept ? got : cap - 1 - kept;
     memcpy(body + kept, chunk, copy);
     kept += copy;
+    left -= got;
   }
   body[kept] = 0;
   *length = kept;
   return (int)head[0];
 }
 static void disconnect(void) {
-  if (pipe != INVALID_HANDLE_VALUE)
-    CloseHandle(pipe);
-  pipe = INVALID_HANDLE_VALUE;
+  if (ipc_socket != DISCORD_INVALID)
+    platform_disconnect(ipc_socket);
+  ipc_socket = DISCORD_INVALID;
 }
 static int connect_discord(int *rejected) {
   char json[96], reply[512];
   unsigned length;
-  for (int i = 0; i < 10 && pipe == INVALID_HANDLE_VALUE; i++) {
-    char name[32];
-    snprintf(name, sizeof name, "\\\\.\\pipe\\discord-ipc-%d", i);
-    pipe = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                       OPEN_EXISTING, 0, NULL);
-  }
-  if (pipe == INVALID_HANDLE_VALUE)
+  ipc_socket = platform_connect();
+  if (ipc_socket == DISCORD_INVALID)
     return 0;
   int n = snprintf(json, sizeof json, "{\"v\":1,\"client_id\":\"%s\"}",
                    client_id);
@@ -747,13 +756,13 @@ static int send_activity(const char *activity) {
   int n = snprintf(json, sizeof json,
                    "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,"
                    "\"activity\":%s},\"nonce\":\"%u\"}",
-                   GetCurrentProcessId(), activity, ++nonce);
+                   platform_pid(), activity, ++nonce);
   return n > 0 && n < (int)sizeof json &&
          send_frame(OP_FRAME, json, (unsigned)n);
 }
 static int drain(int *answered) {
-  DWORD waiting;
-  while (PeekNamedPipe(pipe, NULL, 0, NULL, &waiting, NULL)) {
+  int waiting;
+  while ((waiting = platform_waiting(ipc_socket)) >= 0) {
     char body[1024];
     unsigned length;
     if (!waiting)
@@ -774,15 +783,15 @@ static int drain(int *answered) {
   }
   return 0;
 }
-static DWORD WINAPI worker(void *unused) {
+static void *worker(void *unused) {
   (void)unused;
   enum { MIN_GAP = 4000 };
   char sent[1100] = "", want[1100], last_logged[1100] = "";
   int rejected = 0, logged = 0, answered = 0;
-  ULONGLONG retry = 0, last_send = 0, next_legacy = 0;
-  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+  uint64_t retry = 0, last_send = 0, next_legacy = 0;
+  platform_low_priority();
   while (!rejected) {
-    if (!InterlockedCompareExchange(&enabled, 0, 0)) {
+    if (!atomic_load(&enabled)) {
       disconnect();
       sent[0] = 0;
     } else {
@@ -791,8 +800,8 @@ static DWORD WINAPI worker(void *unused) {
       if (name_count) {
         if (live_gd_ok) {
           track_live_party();
-        } else if (GetTickCount64() >= next_legacy) {
-          next_legacy = GetTickCount64() + 5000;
+        } else if (platform_ticks() >= next_legacy) {
+          next_legacy = platform_ticks() + 5000;
           track_legacy_save();
         }
       }
@@ -803,9 +812,9 @@ static DWORD WINAPI worker(void *unused) {
         host->log(line);
         strcpy(last_logged, want);
       }
-      if (pipe == INVALID_HANDLE_VALUE) {
-        if (GetTickCount64() >= retry) {
-          retry = GetTickCount64() + 30000;
+      if (ipc_socket == DISCORD_INVALID) {
+        if (platform_ticks() >= retry) {
+          retry = platform_ticks() + 30000;
           if (connect_discord(&rejected)) {
             host->log("Discord presence connected");
             logged = 1;
@@ -814,12 +823,12 @@ static DWORD WINAPI worker(void *unused) {
         }
       } else if (!drain(&answered)) {
         if (logged)
-          host->log("Discord closed the presence pipe; retrying every 30 s");
+          host->log("Discord closed the presence connection; retrying every 30 s");
         logged = 0;
         disconnect();
-        retry = GetTickCount64() + 30000;
+        retry = platform_ticks() + 30000;
       } else if (strcmp(want, sent) &&
-                 (!sent[0] || GetTickCount64() >= last_send + MIN_GAP)) {
+                 (!sent[0] || platform_ticks() >= last_send + MIN_GAP)) {
         if (!send_activity(want)) {
           disconnect();
           continue;
@@ -827,17 +836,17 @@ static DWORD WINAPI worker(void *unused) {
         if (!sent[0])
           answered = 0;
         strcpy(sent, want);
-        last_send = GetTickCount64();
+        last_send = platform_ticks();
       }
     }
-    Sleep(1000);
+    platform_sleep(1000);
   }
   return 0;
 }
 static void refresh_settings(void) {
   char value[32] = "";
   host->read_setting("discord_presence", value, sizeof value);
-  InterlockedExchange(&enabled, strcmp(value, "0") != 0);
+  atomic_store(&enabled, strcmp(value, "0") != 0);
   value[0] = 0;
   host->read_setting("resource_pack", value, sizeof value);
   int pt = !strcmp(value, "pt-br-jp") ? 2 : (!strcmp(value, "pt-br") ? 1 : 0);
@@ -846,7 +855,7 @@ static void refresh_settings(void) {
     host->read_setting("language", lang, sizeof lang);
     pt = (!strcmp(lang, "17") || !strcmp(lang, "9")) ? 1 : 0;
   }
-  InterlockedExchange(&portuguese, pt);
+  atomic_store(&portuguese, pt);
 }
 static void poll(void) {
   static unsigned frames;
@@ -854,9 +863,9 @@ static void poll(void) {
     return;
   refresh_settings();
 }
-__declspec(dllexport) const SnxNativeUiExtension *
+PRESENCE_EXPORT const SnxNativeUiExtension *
 snx_native_ui_open(const SnxNativeUiHost *api);
-__declspec(dllexport) const SnxNativeUiExtension *
+PRESENCE_EXPORT const SnxNativeUiExtension *
 snx_native_ui_open(const SnxNativeUiHost *api) {
   static const SnxNativeUiExtension extension = {SNX_NATIVE_UI_ABI,
                                                  sizeof extension, poll};
@@ -906,12 +915,10 @@ snx_native_ui_open(const SnxNativeUiHost *api) {
     host->log("unknown game code; live location unavailable");
   }
   started = (long long)time(NULL);
-  HANDLE thread = CreateThread(NULL, 256 * 1024, worker, NULL, 0, NULL);
-  if (!thread) {
+  if (!platform_start_worker(worker)) {
     host->log("presence worker thread failed; presence off");
     return &extension;
   }
-  CloseHandle(thread);
   host->log("Discord presence ready");
   return &extension;
 }

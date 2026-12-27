@@ -10,11 +10,10 @@ namespace XC2.Launcher.Host;
 /// Features Windows 11 DWM shadow &amp; rounded corners, PerMonitorV2 DPI scaling, native drag-and-drop file paths,
 /// native IFileOpenDialog pickers, and built-in visual capture (XC2_LAUNCHER_SHOT) for automated UI verification.
 /// </summary>
-public sealed class WinHost
+public sealed class WinHost : ILauncherHost
 {
     /// <summary>Runs before anything of the page (the language).</summary>
-    public Func<string>? PageScript;
-    public static bool PreviewMode => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT"));
+    public Func<string>? PageScript { get; set; }
     public const string VirtualHost = "app.xc2";
     public string Origin => "https://" + VirtualHost + "/";
     public event Action<string, string[]>? Message;
@@ -83,9 +82,9 @@ public sealed class WinHost
 
         const uint style = 0x00CF0000u & ~0x00040000u; // WS_OVERLAPPEDWINDOW without WS_THICKFRAME (maximize supported)
         // Internal previews live off desktop, never in the foreground or task switcher.
-        if (PreviewMode) x=y=-24000;
+        if (ILauncherHost.PreviewMode) x=y=-24000;
         const uint noActivateToolWindow=0x08000080;
-        hwnd = CreateWindowEx(PreviewMode ? noActivateToolWindow : 0u, "XC2PCLauncherWindow", "Xenoblade Chronicles Collection", style,
+        hwnd = CreateWindowEx(ILauncherHost.PreviewMode ? noActivateToolWindow : 0u, "XC2PCLauncherWindow", "Xenoblade Chronicles Collection", style,
             x, y, w, h, IntPtr.Zero, IntPtr.Zero, hinst, IntPtr.Zero);
 
         var margins = new MARGINS { cyBottomHeight = 1 };
@@ -94,12 +93,12 @@ public sealed class WinHost
         DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
         int cornerPref = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(hwnd, 33, ref cornerPref, 4);
-        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, PreviewMode ? 0x0037u : 0x0027u);
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, ILauncherHost.PreviewMode ? 0x0037u : 0x0027u);
 
         SynchronizationContext.SetSynchronizationContext(new WinSyncContext(this));
         _ = StartWebViewAsync();
 
-        ShowWindow(hwnd, PreviewMode ? 4 : 5); // SW_SHOWNOACTIVATE in QA
+        ShowWindow(hwnd, ILauncherHost.PreviewMode ? 4 : 5); // SW_SHOWNOACTIVATE in QA
         UpdateWindow(hwnd);
 
         while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
@@ -115,7 +114,7 @@ public sealed class WinHost
         try
         {
             var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection" +
-                (PreviewMode ? " --disable-backgrounding-occluded-windows --disable-renderer-backgrounding" : ""));
+                (ILauncherHost.PreviewMode ? " --disable-backgrounding-occluded-windows --disable-renderer-backgrounding" : ""));
             env = await CoreWebView2Environment.CreateAsync(null, webViewDataDir, opts);
             ctl = await env.CreateCoreWebView2ControllerAsync(hwnd);
             ctl.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 5, 6, 15);
@@ -150,14 +149,14 @@ public sealed class WinHost
 
             await web.AddScriptToExecuteOnDocumentCreatedAsync(PageScript?.Invoke() ?? "");
             var startSuffix = Environment.GetEnvironmentVariable("XC2_LAUNCHER_START") ?? "";
-            if(PreviewMode)
+            if(ILauncherHost.PreviewMode)
                 await web.AddScriptToExecuteOnDocumentCreatedAsync("""
                     window.launcherPreview=true;
                     for(const type of ['keydown','keyup','click','pointerdown','pointermove','drop'])
                       window.addEventListener(type,e=>{if(e.isTrusted){e.stopImmediatePropagation();e.preventDefault();}},true);
                     """);
             web.Navigate(Origin + "ui/index.html" + startSuffix);
-            if(!PreviewMode) ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            if(!ILauncherHost.PreviewMode) ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
             Rest(IsIconic(hwnd));
         }
         catch (Exception ex)
@@ -325,7 +324,7 @@ public sealed class WinHost
     public void Minimize() => Invoke(() => ShowWindow(hwnd, 6));
     public void ToggleMaximize() => Invoke(() => ShowWindow(hwnd, IsZoomed(hwnd) ? 9 : 3));
     public void Close() => Invoke(() => PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero));
-    public void Activate() => Invoke(() => { if (PreviewMode) return; if (IsIconic(hwnd)) ShowWindow(hwnd, 9); SetForegroundWindow(hwnd); });
+    public void Activate() => Invoke(() => { if (ILauncherHost.PreviewMode) return; if (IsIconic(hwnd)) ShowWindow(hwnd, 9); SetForegroundWindow(hwnd); });
 
     void Resize()
     {
@@ -371,7 +370,7 @@ public sealed class WinHost
                 break;
             case 0x0006: // WM_ACTIVATE
                 bool active = (wp.ToInt64() & 0xFFFF) != 0;
-                if (active && !PreviewMode) ctl?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+                if (active && !ILauncherHost.PreviewMode) ctl?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
                 Post("{\"t\":\"focus\",\"on\":" + (active ? "true" : "false") + "}");
                 break;
             case 0x02E0: // WM_DPICHANGED

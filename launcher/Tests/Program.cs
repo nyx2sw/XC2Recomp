@@ -271,8 +271,8 @@ try
 
         var steamDir = art.EnsureSteamArtDir();
         Assert(!string.IsNullOrEmpty(steamDir) &&
-               File.Exists(Path.Combine(steamDir!, @"03_biblioteca\capa_600x900.png")) &&
-               File.Exists(Path.Combine(steamDir!, @"03_biblioteca\banner_920x430.png")),
+               File.Exists(Path.Combine(steamDir!, "03_biblioteca/capa_600x900.png")) &&
+               File.Exists(Path.Combine(steamDir!, "03_biblioteca/banner_920x430.png")),
                "Steam grid art materialized in cache");
     });
 
@@ -290,11 +290,11 @@ try
         var kitDir = Path.Combine(tempRoot, "fake_kit");
         foreach (var rel in new[]
         {
-            @"03_biblioteca\capa_600x900.png",
-            @"03_biblioteca\banner_920x430.png",
-            @"03_biblioteca\hero_sem_texto_1920x620.png",
-            @"02_titulo\xc2_pc_edition_640.png",
-            @"01_atalhos\png\xc2_cristal_256.png"
+            "03_biblioteca/capa_600x900.png",
+            "03_biblioteca/banner_920x430.png",
+            "03_biblioteca/hero_sem_texto_1920x620.png",
+            "02_titulo/xc2_pc_edition_640.png",
+            "01_atalhos/png/xc2_cristal_256.png"
         })
         {
             var fp = Path.Combine(kitDir, rel);
@@ -345,7 +345,7 @@ try
         File.WriteAllText(fakeIni, "[Graphics]\r\nresolution=1\r\nupscale=off\r\n[Performance]\r\nfps_limit=60\r\n[Debug]\r\nvi_refresh=60\r\n");
 
         var realInst = GameInstall.Inspect(testInstallDir, projectRoot, computeHashes: false);
-        var fakeInst = realInst with { InstallDir = fakeDir, IniPath = fakeIni, ExePath = Path.Combine(fakeDir, "xenoblade2.exe") };
+        var fakeInst = realInst with { InstallDir = fakeDir, IniPath = fakeIni, ExePath = Path.Combine(fakeDir, PlatformFiles.Game) };
         var hw = SystemProbe.Probe(testInstallDir);
         var cfg = new LauncherConfig { Preset = "120_1440_dlaa", CustomXc2Fps = 120 };
 
@@ -374,7 +374,7 @@ try
             "[Debug]\r\nvi_refresh=120\r\n");
 
         var realInst = GameInstall.Inspect(testInstallDir, projectRoot, computeHashes: false);
-        var fakeInst = realInst with { InstallDir = fakeDir, IniPath = fakeIni, ExePath = Path.Combine(fakeDir, "xenoblade2.exe") };
+        var fakeInst = realInst with { InstallDir = fakeDir, IniPath = fakeIni, ExePath = Path.Combine(fakeDir, PlatformFiles.Game) };
         var hw = SystemProbe.Probe(testInstallDir);
 
         var origPreset = LaunchPresets.Find("original");
@@ -427,7 +427,7 @@ try
 
     Check("GameInstall & SystemProbe inspect environment cleanly", () =>
     {
-        if (File.Exists(Path.Combine(testInstallDir, "xenoblade2.exe")))
+        if (File.Exists(Path.Combine(testInstallDir, PlatformFiles.Game)))
         {
             var inst = GameInstall.Inspect(testInstallDir, projectRoot, computeHashes: false);
             Assert(inst.IsReadyToPlay, "work/test should be ready to play");
@@ -475,7 +475,7 @@ try
         var freshRoot = Path.Combine(tempRoot, "portable_release");
         var runtimeDir = Path.Combine(freshRoot, "runtime");
         Directory.CreateDirectory(runtimeDir);
-        File.WriteAllText(Path.Combine(runtimeDir, "xenoblade2.exe"), "stub");
+        File.WriteAllText(Path.Combine(runtimeDir, PlatformFiles.Game), "stub");
 
         var found = GameInstall.FindProjectRoot(freshRoot);
         Assert(found.Equals(freshRoot, StringComparison.OrdinalIgnoreCase), $"Expected {freshRoot}, got {found}");
@@ -664,8 +664,8 @@ try
         var testDir = Path.Combine(fakeRoot, "work", "test");
         Directory.CreateDirectory(gamesDir);
         Directory.CreateDirectory(testDir);
-        File.WriteAllText(Path.Combine(gamesDir, "xenoblade2.exe"), "prod");
-        File.WriteAllText(Path.Combine(testDir, "xenoblade2.exe"), "test");
+        File.WriteAllText(Path.Combine(gamesDir, PlatformFiles.Game), "prod");
+        File.WriteAllText(Path.Combine(testDir, PlatformFiles.Game), "test");
 
         var dirs = GameInstall.DiscoverInstallDirs(fakeRoot);
         Assert(dirs.Length == 2, $"Expected 2 dirs, got {dirs.Length}");
@@ -673,7 +673,7 @@ try
         Assert(dirs[1].Equals(testDir, StringComparison.OrdinalIgnoreCase), $"Expected work/test second, got {dirs[1]}");
 
         var realProdPath = Path.Combine(projectRoot, "games");
-        if (File.Exists(Path.Combine(realProdPath, "xenoblade2.exe")))
+        if (File.Exists(Path.Combine(realProdPath, PlatformFiles.Game)))
         {
             var realProd = GameInstall.Inspect(realProdPath, projectRoot, computeHashes: false);
             Assert(realProd.IsReadyToPlay, "Production games/ should be ready to play after promotion");
@@ -794,7 +794,7 @@ try
         catch (InvalidDataException) { rejected = true; }
         Assert(rejected, "Unsigned/corrupt DLL must be rejected");
 
-        var realDll = Path.Combine(projectRoot, "games", "nvngx_dlss.dll");
+        var realDll = Path.Combine(projectRoot, "games", PlatformFiles.DlssLibrary);
         if (File.Exists(realDll))
         {
             var (ver, signer, sz) = DlssDownloader.VerifyNvidiaDll(realDll);
@@ -843,8 +843,8 @@ try
         string Portable(string file) => Path.Combine(runtime, "pc_ui", file);
         Stream OpenResource(string file) => new MemoryStream(Encoding.UTF8.GetBytes(file));
         Directory.CreateDirectory(Path.GetDirectoryName(Portable(files[0]))!);
-        File.WriteAllText(Path.Combine(runtime, "xenoblade2.exe"), "UPDATED_RUNTIME");
-        File.WriteAllText(Path.Combine(games, "xenoblade2.exe"), "UPDATED_RUNTIME");
+        File.WriteAllText(Path.Combine(runtime, PlatformFiles.Game), "UPDATED_RUNTIME");
+        File.WriteAllText(Path.Combine(games, PlatformFiles.Game), "UPDATED_RUNTIME");
         File.WriteAllText(Portable(files[0]), "PARTIAL_OLD_OVERLAY");
 
         bool failed = false;
@@ -887,12 +887,15 @@ try
           ]
         }
         """;
-        var chk = LauncherUpdater.ParseReleaseJson(sampleRelease, "0.1.0");
+        var chk = LauncherUpdater.ParseReleaseJson(sampleRelease, "0.1.0", linux: false);
         Assert(chk.HasUpdate && chk.LatestTag == "v0.2.0", "ParseReleaseJson detects newer version");
         Assert(chk.AssetName == "XC2Recomp-v0.2.0-win-x64.zip", "Selects win-x64 zip asset");
         Assert(chk.ChecksumsUrl == "https://example.invalid/SHA256SUMS.txt", "Selects SHA256SUMS.txt");
-        var chkSame = LauncherUpdater.ParseReleaseJson(sampleRelease, "0.2.0");
+        var chkSame = LauncherUpdater.ParseReleaseJson(sampleRelease, "0.2.0", linux: false);
         Assert(!chkSame.HasUpdate, "Same version reports no update");
+        Assert(!LauncherUpdater.ParseReleaseJson(sampleRelease, "0.1.0", linux: true).HasUpdate, "A release with nothing for Linux is no update there");
+        const string both = """{"tag_name":"v0.9.0","assets":[{"name":"SHA256SUMS.txt","browser_download_url":"https://e.invalid/s"},{"name":"XC2Recomp-v0.9.0-sources.tar.gz","browser_download_url":"https://e.invalid/f"},{"name":"XC2Recomp-v0.9.0-linux-x64.tar.gz","browser_download_url":"https://e.invalid/l"},{"name":"XC2Recomp-v0.9.0-win-x64.zip","browser_download_url":"https://e.invalid/w"}]}""";
+        Assert(LauncherUpdater.ParseReleaseJson(both, "0.6.0", linux: true).AssetName.EndsWith("linux-x64.tar.gz") && LauncherUpdater.ParseReleaseJson(both, "0.6.0", linux: false).AssetName.EndsWith("win-x64.zip"), "Each system takes its own package");
 
         string fakeHash = new string('a', 64);
         Assert(LauncherUpdater.ParseExpectedSha256($"{fakeHash}  XC2Recomp-v0.2.0-win-x64.zip\n", "XC2Recomp-v0.2.0-win-x64.zip") == fakeHash,
@@ -937,16 +940,16 @@ try
         Directory.CreateDirectory(Path.Combine(fakeData, "localization", "custom_mod"));
         Directory.CreateDirectory(fakeRuntime);
 
-        File.WriteAllText(Path.Combine(fakeRoot, "Xenoblade2Launcher.exe"), "OLD_LAUNCHER");
-        File.WriteAllText(Path.Combine(fakeRuntime, "xenoblade2.exe"), "OLD_RT_EXE");
-        File.WriteAllText(Path.Combine(fakeGames, "xenoblade2.exe"), "OLD_GAME_EXE");
-        File.WriteAllText(Path.Combine(fakeGames, "nvngx_dlss.dll"), "USER_NVIDIA_DLSS");
+        File.WriteAllText(Path.Combine(fakeRoot, PlatformFiles.Launcher), "OLD_LAUNCHER");
+        File.WriteAllText(Path.Combine(fakeRuntime, PlatformFiles.Game), "OLD_RT_EXE");
+        File.WriteAllText(Path.Combine(fakeGames, PlatformFiles.Game), "OLD_GAME_EXE");
+        File.WriteAllText(Path.Combine(fakeGames, PlatformFiles.DlssLibrary), "USER_NVIDIA_DLSS");
         File.WriteAllText(Path.Combine(fakeGames, "xenoblade2.ini"), "fps_limit=120\n");
         File.WriteAllText(Path.Combine(fakeGames, "xenoblade2.hints"), "8000af4\n8750000\n");
         File.WriteAllText(Path.Combine(fakeData, "romfs", "bf2.ard"), "USER_ROM_15GB");
         File.WriteAllText(Path.Combine(fakeData, "save", "user", "bf2savefile.sav"), "USER_SAVE_DATA");
         File.WriteAllText(Path.Combine(fakeData, "pc_ui", "theme.bin"), "USER_THEME");
-        File.WriteAllText(Path.Combine(fakeData, "pc_ui", "native_ui.dll"), "OLD_UI_DLL");
+        File.WriteAllText(Path.Combine(fakeData, "pc_ui", PlatformFiles.NativeUi), "OLD_UI_DLL");
         File.WriteAllText(Path.Combine(fakeData, "localization", "pt-br", "romfs", "bf2.arh"), "OLD_PTBR");
         File.WriteAllText(Path.Combine(fakeData, "localization", "custom_mod", "keep.txt"), "CUSTOM_MOD");
 
@@ -954,44 +957,44 @@ try
         var staged = Path.Combine(tempRoot, "upd_pkg");
         Directory.CreateDirectory(Path.Combine(staged, "runtime", "pc_ui"));
         Directory.CreateDirectory(Path.Combine(staged, "runtime", "localization", "pt-br", "romfs"));
-        File.WriteAllText(Path.Combine(staged, "Xenoblade2Launcher.exe"), "NEW_LAUNCHER_V020");
-        File.WriteAllText(Path.Combine(staged, "runtime", "xenoblade2.exe"), "NEW_SNX_EXE_V020");
-        File.WriteAllText(Path.Combine(staged, "runtime", "snx_dlss.dll"), "NEW_SNX_DLSS");
+        File.WriteAllText(Path.Combine(staged, PlatformFiles.Launcher), "NEW_LAUNCHER_V020");
+        File.WriteAllText(Path.Combine(staged, "runtime", PlatformFiles.Game), "NEW_SNX_EXE_V020");
+        File.WriteAllText(Path.Combine(staged, "runtime", PlatformFiles.DlssBridge), "NEW_SNX_DLSS");
         File.WriteAllText(Path.Combine(staged, "runtime", "xenoblade2.hints"), "8000af4\n8756b00\n8758a00\n");
-        File.WriteAllText(Path.Combine(staged, "runtime", "pc_ui", "native_ui.dll"), "NEW_UI_DLL");
+        File.WriteAllText(Path.Combine(staged, "runtime", "pc_ui", PlatformFiles.NativeUi), "NEW_UI_DLL");
         File.WriteAllText(Path.Combine(staged, "runtime", "localization", "pt-br", "romfs", "bf2.arh"), "NEW_PTBR");
 
         var applyRes = LauncherUpdater.ApplyStagedDirectory(
-            staged, fakeRoot, fakeGames, Path.Combine(fakeRoot, "Xenoblade2Launcher.exe"), "v0.2.0", allowSelfReplace: true);
+            staged, fakeRoot, fakeGames, Path.Combine(fakeRoot, PlatformFiles.Launcher), "v0.2.0", allowSelfReplace: true);
 
         Assert(applyRes.Success && applyRes.LauncherReplaced, "Update succeeded and replaced launcher");
         Assert(applyRes.AddedHintsCount == 2 && applyRes.TotalHintsCount == 4, $"Hints union merged: +{applyRes.AddedHintsCount}, total={applyRes.TotalHintsCount}");
-        Assert(File.ReadAllText(Path.Combine(fakeRoot, "Xenoblade2Launcher.exe")) == "NEW_LAUNCHER_V020", "Launcher exe swapped");
-        Assert(File.ReadAllText(Path.Combine(fakeRoot, "Xenoblade2Launcher.exe.old")) == "OLD_LAUNCHER", "Old launcher moved to .old");
-        Assert(File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.exe")) == "NEW_SNX_EXE_V020", "Game runtime exe updated");
-        Assert(File.ReadAllText(Path.Combine(fakeRuntime, "xenoblade2.exe")) == "NEW_SNX_EXE_V020", "Portable runtime exe updated");
-        Assert(File.ReadAllText(Path.Combine(fakeData, "pc_ui", "native_ui.dll")) == "NEW_UI_DLL", "native_ui.dll updated");
+        Assert(File.ReadAllText(Path.Combine(fakeRoot, PlatformFiles.Launcher)) == "NEW_LAUNCHER_V020", "Launcher exe swapped");
+        Assert(File.ReadAllText(Path.Combine(fakeRoot, PlatformFiles.Launcher+".old")) == "OLD_LAUNCHER", "Old launcher moved to .old");
+        Assert(File.ReadAllText(Path.Combine(fakeGames, PlatformFiles.Game)) == "NEW_SNX_EXE_V020", "Game runtime exe updated");
+        Assert(File.ReadAllText(Path.Combine(fakeRuntime, PlatformFiles.Game)) == "NEW_SNX_EXE_V020", "Portable runtime exe updated");
+        Assert(File.ReadAllText(Path.Combine(fakeData, "pc_ui", PlatformFiles.NativeUi)) == "NEW_UI_DLL", "native_ui.dll updated");
         Assert(File.ReadAllText(Path.Combine(fakeData, "localization", "pt-br", "romfs", "bf2.arh")) == "NEW_PTBR", "PT-BR pack updated");
 
         // Strictly preserved user data assertions
-        Assert(File.ReadAllText(Path.Combine(fakeGames, "nvngx_dlss.dll")) == "USER_NVIDIA_DLSS", "nvngx_dlss.dll preserved");
+        Assert(File.ReadAllText(Path.Combine(fakeGames, PlatformFiles.DlssLibrary)) == "USER_NVIDIA_DLSS", "nvngx_dlss.dll preserved");
         Assert(File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.ini")) == "fps_limit=120\n", "xenoblade2.ini preserved");
         Assert(File.ReadAllText(Path.Combine(fakeData, "romfs", "bf2.ard")) == "USER_ROM_15GB", "bf2.ard preserved");
         Assert(File.ReadAllText(Path.Combine(fakeData, "save", "user", "bf2savefile.sav")) == "USER_SAVE_DATA", "save preserved");
         Assert(File.ReadAllText(Path.Combine(fakeData, "pc_ui", "theme.bin")) == "USER_THEME", "theme.bin preserved");
         Assert(File.ReadAllText(Path.Combine(fakeData, "localization", "custom_mod", "keep.txt")) == "CUSTOM_MOD", "custom mod preserved");
 
-        LauncherUpdater.CleanupPreviousBinary(Path.Combine(fakeRoot, "Xenoblade2Launcher.exe"));
-        Assert(!File.Exists(Path.Combine(fakeRoot, "Xenoblade2Launcher.exe.old")), ".old cleaned up on startup");
+        LauncherUpdater.CleanupPreviousBinary(Path.Combine(fakeRoot, PlatformFiles.Launcher));
+        Assert(!File.Exists(Path.Combine(fakeRoot, PlatformFiles.Launcher+".old")), ".old cleaned up on startup");
 
         // SyncBundledRuntimeIfOutdated: simulates user manually extracting a new ZIP over an old v0.1.0 games/ dir
-        File.WriteAllText(Path.Combine(fakeGames, "xenoblade2.exe"), "STALE_V010_EXE");
-        File.WriteAllText(Path.Combine(fakeData, "pc_ui", "native_ui.dll"), "STALE_V010_UI");
+        File.WriteAllText(Path.Combine(fakeGames, PlatformFiles.Game), "STALE_V010_EXE");
+        File.WriteAllText(Path.Combine(fakeData, "pc_ui", PlatformFiles.NativeUi), "STALE_V010_UI");
         var (syncN1, syncH1) = LauncherUpdater.SyncBundledRuntimeIfOutdated(fakeRoot, fakeGames);
         Assert(syncN1 == 2 && syncH1 == 0, $"SyncBundledRuntimeIfOutdated should update exactly 2 stale files, got {syncN1} (+{syncH1} hints)");
-        Assert(File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.exe")) == "NEW_SNX_EXE_V020", "Stale games/xenoblade2.exe auto-upgraded from runtime/");
-        Assert(File.ReadAllText(Path.Combine(fakeData, "pc_ui", "native_ui.dll")) == "NEW_UI_DLL", "Stale native_ui.dll auto-upgraded from runtime/");
-        Assert(File.ReadAllText(Path.Combine(fakeGames, "nvngx_dlss.dll")) == "USER_NVIDIA_DLSS", "nvngx_dlss.dll still preserved after runtime sync");
+        Assert(File.ReadAllText(Path.Combine(fakeGames, PlatformFiles.Game)) == "NEW_SNX_EXE_V020", "Stale games/xenoblade2.exe auto-upgraded from runtime/");
+        Assert(File.ReadAllText(Path.Combine(fakeData, "pc_ui", PlatformFiles.NativeUi)) == "NEW_UI_DLL", "Stale native_ui.dll auto-upgraded from runtime/");
+        Assert(File.ReadAllText(Path.Combine(fakeGames, PlatformFiles.DlssLibrary)) == "USER_NVIDIA_DLSS", "nvngx_dlss.dll still preserved after runtime sync");
         Assert(File.ReadAllText(Path.Combine(fakeData, "save", "user", "bf2savefile.sav")) == "USER_SAVE_DATA", "save still preserved after runtime sync");
 
         // Second call must be a 0-write no-op
@@ -999,26 +1002,26 @@ try
         Assert(syncN2 == 0 && syncH2 == 0, $"Second SyncBundledRuntimeIfOutdated must be 0-write no-op, got {syncN2}");
 
         // A directory at a late target fails after earlier files have already been replaced.
-        string lateTarget = Path.Combine(fakeData, "pc_ui", "presence.dll");
+        string lateTarget = Path.Combine(fakeData, "pc_ui", PlatformFiles.Presence);
         Directory.CreateDirectory(lateTarget);
         var newPack = Path.Combine(staged, "runtime", "localization", "pt-br-jp", "romfs");
         Directory.CreateDirectory(newPack);
         File.WriteAllText(Path.Combine(newPack, "bf2.arh"), "NEW_JP_PACK");
-        File.WriteAllText(Path.Combine(staged, "runtime", "pc_ui", "presence.dll"), "NEW_PRESENCE");
-        File.WriteAllText(Path.Combine(staged, "runtime", "xenoblade2.exe"), "NEXT_EXE");
+        File.WriteAllText(Path.Combine(staged, "runtime", "pc_ui", PlatformFiles.Presence), "NEW_PRESENCE");
+        File.WriteAllText(Path.Combine(staged, "runtime", PlatformFiles.Game), "NEXT_EXE");
         File.WriteAllText(Path.Combine(staged, "runtime", "xenoblade2.hints"), "new_local_release_hint\n");
         bool failedLate = false;
         try
         {
             LauncherUpdater.ApplyStagedDirectory(staged, fakeRoot, fakeGames,
-                Path.Combine(fakeRoot, "Xenoblade2Launcher.exe"), "v0.3.0");
+                Path.Combine(fakeRoot, PlatformFiles.Launcher), "v0.3.0");
         }
         catch (IOException) { failedLate = true; }
         Assert(failedLate, "A conflicting late destination must fail the update");
-        Assert(File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.exe")) == "NEW_SNX_EXE_V020" &&
-               File.ReadAllText(Path.Combine(fakeRuntime, "xenoblade2.exe")) == "NEW_SNX_EXE_V020" &&
+        Assert(File.ReadAllText(Path.Combine(fakeGames, PlatformFiles.Game)) == "NEW_SNX_EXE_V020" &&
+               File.ReadAllText(Path.Combine(fakeRuntime, PlatformFiles.Game)) == "NEW_SNX_EXE_V020" &&
                !File.ReadAllText(Path.Combine(fakeGames, "xenoblade2.hints")).Contains("new_local_release_hint") &&
-               !File.Exists(Path.Combine(fakeRuntime, "pc_ui", "presence.dll")) && Directory.Exists(lateTarget) &&
+               !File.Exists(Path.Combine(fakeRuntime, "pc_ui", PlatformFiles.Presence)) && Directory.Exists(lateTarget) &&
                !Directory.Exists(Path.Combine(fakeRuntime, "localization", "pt-br-jp")) &&
                !Directory.Exists(Path.Combine(fakeData, "localization", "pt-br-jp")) &&
                !File.Exists(Path.Combine(fakeRoot, ".xc2-update.json")), "Failure rolls back old and newly added files across both directories");
@@ -1028,7 +1031,7 @@ try
     {
         var root = Path.Combine(tempRoot, "upd_recover");
         Directory.CreateDirectory(root);
-        var exe = Path.Combine(root, "Xenoblade2Launcher.exe");
+        var exe = Path.Combine(root, PlatformFiles.Launcher);
         var existing = Path.Combine(root, "existing.txt");
         var added = Path.Combine(root, "added.txt");
         var id = Guid.NewGuid().ToString("N");
@@ -1195,8 +1198,8 @@ try
         File.WriteAllBytes(Path.Combine(omRomfs, "bf2.ard.append"), omAppend);
         File.WriteAllText(Path.Combine(dataDir, "pc_ui", "original_menu", "base_archive.txt"), $"4096 {baseArhSha}\n");
 
-        File.WriteAllText(Path.Combine(simRoot, "xenoblade2.exe"), "DUMMY_EXE");
-        File.WriteAllText(Path.Combine(simRoot, "xenoblade2_code.dll"), "DUMMY_DLL");
+        File.WriteAllText(Path.Combine(simRoot, PlatformFiles.Game), "DUMMY_EXE");
+        File.WriteAllText(Path.Combine(simRoot, PlatformFiles.Aot), "DUMMY_DLL");
         File.WriteAllText(Path.Combine(simRoot, "xenoblade2.ini"), "[Display]\r\nresource_pack=\r\nlanguage=1\r\n");
 
         var install = GameInstall.Inspect(simRoot, tempRoot);
@@ -1356,18 +1359,18 @@ try
     });
     Check("Incomplete XC3 roots do not enable Play",()=>
     {
-        Put(@"runtime\xenoblade3.exe");
+        Put("runtime/"+PlatformFiles.Three);
         Assert(!tri.Inspect("xc3").Installed,"incomplete");
         Reject<InvalidOperationException>(()=>tri.Locate("xc3",third));
         Reject<InvalidOperationException>(()=>tri.StartInfo("xc3"));
         Reject<InvalidOperationException>(()=>tri.StartInfo("xc2"));
-        Reject<InvalidOperationException>(()=>tri.Locate("de",Path.Combine(third,"runtime","xenoblade3.exe")));
+        Reject<InvalidOperationException>(()=>tri.Locate("de",Path.Combine(third,"runtime",PlatformFiles.Three)));
     });
     string ini="[display]\r\nwindow_mode = windowed\r\nfullscreen=0\r\nfps_limit=60 ; keep\r\nvi_refresh=60\r\nvsync=1\r\nlow_latency=2\r\nshow_fps=1\r\nother=keep\r\n";
     Check("MAE launch plan keeps the manual quality preset",()=>
     {
-        foreach(var name in new[]{"xenoblade3_code.dll","xenoblade3.abi",@"xenoblade3_data\exefs\main",
-            @"xenoblade3_data\addons\010074f013263009.romfs"}) // no save: someone who never opened the game has it all the same
+        foreach(var name in new[]{PlatformFiles.ThreeAot,"xenoblade3.abi","xenoblade3_data/exefs/main",
+            "xenoblade3_data/addons/010074f013263009.romfs"}) // no save: someone who never opened the game has it all the same
             Put(name);
         Put("xenoblade3.ini",ini);
         tri.Locate("xc3",fixture);
@@ -1383,7 +1386,7 @@ try
         foreach (var fixtureKey in new[]{"MAE21_TEST_EXE","MAE22_TEST_EXE","MAE053_TEST_EXE","MAE061_TEST_EXE","MAE062_TEST_EXE","MAE063_TEST_EXE","MAE065_TEST_EXE","MAE066_TEST_EXE","MAE067_TEST_EXE","MAE068_TEST_EXE","MAE069_TEST_EXE","MAE070_TEST_EXE","MAE071_TEST_EXE","MAE072_TEST_EXE","MAE073_TEST_EXE","MAE074_TEST_EXE","MAE075_TEST_EXE","MAE076_TEST_EXE","MAE077_TEST_EXE","MAE078_TEST_EXE","MAE079_TEST_EXE","MAE080_TEST_EXE","MAE082_TEST_EXE","MAE088_TEST_EXE","MAEANY_TEST_EXE"})
         if (Environment.GetEnvironmentVariable(fixtureKey) is {Length: >0} candidate)
         {
-            string path=Path.Combine(third,"runtime","xenoblade3.exe");
+            string path=Path.Combine(third,"runtime",PlatformFiles.Three);
             var original=File.ReadAllBytes(path);
             try
             {
@@ -1469,11 +1472,11 @@ try
         Reject<InvalidOperationException>(()=>setup.RunAsync(()=>{}).GetAwaiter().GetResult());
         // updated by an old launcher: the engine is there, the folder of Xenoblade 3 is not, and the launcher carries it
         string old=Path.Combine(fixture,"antigo"),rt=Path.Combine(old,"runtime");Directory.CreateDirectory(rt);
-        foreach(var f in new[]{"xenoblade2.exe","libLLVM-23.dll","libzstd.dll"})File.WriteAllText(Path.Combine(rt,f),"x");
+        foreach(var f in new[]{PlatformFiles.Game,"libLLVM-23.dll",PlatformFiles.Zstd})File.WriteAllText(Path.Combine(rt,f),"x");
         var after=new ThreeSetup(old,()=>"pt",n=>new MemoryStream(Encoding.UTF8.GetBytes(n)));
         after.SetTarget(Path.Combine(old,"games","XC3"));
         Assert(CpuCheck.Problem()!=null || after.View().Reason==null,"the engine is found after unpacking");
-        Assert(File.ReadAllText(Path.Combine(rt,"xc3","pc_ui","presence.dll"))=="pc_ui/presence.dll" && File.Exists(Path.Combine(rt,"xc3","xenoblade3.hints")) && File.Exists(Path.Combine(rt,"xc3","xc3-ptbr.bin")) && File.Exists(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin")),"support files in place");
+        Assert(File.ReadAllText(Path.Combine(rt,"xc3","pc_ui",PlatformFiles.Presence))=="pc_ui/"+PlatformFiles.Presence && File.Exists(Path.Combine(rt,"xc3","xenoblade3.hints")) && File.Exists(Path.Combine(rt,"xc3","xc3-ptbr.bin")) && File.Exists(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin")),"support files in place");
         File.Delete(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin"));new ThreeSetup(old,()=>"pt",n=>new MemoryStream(Encoding.UTF8.GetBytes(n))).Unpack();
         Assert(File.Exists(Path.Combine(rt,"xc3","xc3-ptbr-jp.bin")),"a folder that lacks one file gets it");
     });
@@ -1530,7 +1533,7 @@ try
     });
     Check("XC3 previews ignore empty thumbnails and retain RGB order",()=>
     {
-        string save=@"xenoblade3_data\save\user\bf3game";
+        string save="xenoblade3_data/save/user/bf3game";
         foreach(var slot in new[]{"00a","03","unknown"})Put(save+slot+".sav");
         var rgb=new byte[320*180*3];
         File.WriteAllBytes(Path.Combine(third,save+"00a.tmb"),rgb);
@@ -1548,7 +1551,7 @@ try
     {
         var info=tri.Inspect("xc3");
         Assert(info.Controls!.Choices["scene_distance"].SequenceEqual(new[]{"original"}),"no farther scenery without its files");
-        Put(@"runtime\mae-distance-long.bin");Put(@"runtime\mae-distance-max.bin");
+        Put("runtime/mae-distance-long.bin");Put("runtime/mae-distance-max.bin");
         info=tri.Inspect("xc3");
         Assert(info.Controls!.Choices["scene_distance"].SequenceEqual(new[]{"original","long","max"}),"distance choices");
         Assert(info.Video!.Graphics!["scene_distance"]=="original","native default");
@@ -1561,13 +1564,13 @@ try
         tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["scene_distance"]="long"}});
         File.Delete(Path.Combine(third,"runtime","mae-distance-long.bin"));
         Assert(!tri.StartInfo("xc3").Environment.ContainsKey("SNX_XC3_DISTANCE"),"missing file is no refusal");
-        Put(@"runtime\mae-distance-long.bin");
+        Put("runtime/mae-distance-long.bin");
         tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["scene_distance"]="original"}});
     });
     Check("MAE exposes effective values instead of masked INI values",()=>
     {
-        Put(@"runtime\nvngx_dlss.dll");
-        Put(@"runtime\snx_dlss.dll");
+        Put("runtime/"+PlatformFiles.DlssLibrary);
+        Put("runtime/"+PlatformFiles.DlssBridge);
         Put("xenoblade3.ini",ini+"output_resolution=auto\r\n[Graphics]\r\nresolution=2.5\r\nupscale=dlss_native\r\ndlss_preset=k\r\nssgi=0\r\nssr=0\r\n"+
             "tonemap=gt7\r\nbloom_mode=physical\r\nshadows=1\r\nshadow_soften=1\r\ncontact_shadows=1\r\nenv_shading=1\r\ngtao=1\r\nwater_caustics=1\r\nhdr=0\r\nhdr_peak_nits=600\r\nhdr_paper_white=203\r\nanisotropy=16\r\nupscale_sharpness=0.1\r\nupscale_mip_bias=auto\r\n");
         var info=tri.Inspect("xc3");
@@ -1638,7 +1641,7 @@ try
     {
         const string key="discord_presence";
         var prefsFile=Path.Combine(fixture,"collection.json");
-        string ext=@"xenoblade3_data\pc_ui\presence.dll";
+        string ext="xenoblade3_data/pc_ui/"+PlatformFiles.Presence;
         var previous=File.ReadAllBytes(prefsFile);
         var iniBefore=File.ReadAllBytes(cfgPath);
         try

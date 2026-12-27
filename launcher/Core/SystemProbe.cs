@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32;
 
 namespace XC2.Core;
@@ -22,6 +23,7 @@ public static class SystemProbe
 {
     public static HardwareInfo Probe(string installDir)
     {
+        if (!OperatingSystem.IsWindows()) return LinuxDesktop.Probe(installDir);
         var (gpuName, gpuVendor, vramGb) = DetectPrimaryGpu();
         bool isRtx = gpuName.Contains("RTX", StringComparison.OrdinalIgnoreCase);
         var (sw, sh, hz) = DetectPrimaryDisplay();
@@ -54,6 +56,7 @@ public static class SystemProbe
         catch { return 0; }
     }
 
+    [SupportedOSPlatform("windows")]
     static (string Name, string Vendor, double VramGb) DetectPrimaryGpu()
     {
         var gpus = new List<(string Name, string Vendor, double VramGb, int Score)>();

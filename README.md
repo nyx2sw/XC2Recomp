@@ -16,8 +16,8 @@ O projeto usa as edições de Switch 2 dos jogos. **Os jogos não vêm inclusos 
 
 ## Onde roda
 
-- **Windows 10 e 11:** Xenoblade 2 e 3, na versão mais recente.
-- **Linux:** Xenoblade 2 pela [versão 0.2.8](https://github.com/nyx2sw/XC2Recomp/releases/tag/v0.2.8). Ainda estou preparando o launcher novo e o Xenoblade 3 para Linux.
+- **Windows 10 e 11.**
+- **Linux:** os dois jogos e o launcher novo, em distros atuais (Ubuntu 24.04, Fedora 40, Arch e parecidas). Só consegui testar numa máquina virtual, sem placa de vídeo de verdade, então me conta como rodou aí.
 - **GPU:** NVIDIA, AMD e Intel.
 - **CPU:** Intel ou AMD com AVX2 (basicamente de 2013 pra cá).
 
@@ -38,8 +38,8 @@ Se o seu PC for mais modesto, o launcher detecta a sua placa e já sugere uma co
 
 ## Como instalar e jogar
 
-1. Baixe o `win-x64.zip` na [página de Releases](https://github.com/nyx2sw/XC2Recomp/releases/latest) e extraia em uma pasta. Reserve cerca de 45 GB livres para cada jogo que for instalar.
-2. Abra o `Xenoblade2Launcher.exe` e selecione o jogo.
+1. Baixe o `win-x64.zip` (Windows) ou o `linux-x64.tar.gz` (Linux) na [página de Releases](https://github.com/nyx2sw/XC2Recomp/releases/latest) e extraia em uma pasta. Reserve cerca de 45 GB livres para cada jogo que for instalar.
+2. Abra o `Xenoblade2Launcher` e selecione o jogo.
 3. O instalador vai pedir o arquivo `.nup` da sua cópia e cuida do resto em alguns minutos. Se precisar fechar no meio, ele retoma de onde parou quando você abrir de novo.
 
 Na primeira vez, o Windows pode mostrar o aviso do SmartScreen porque o executável não tem assinatura digital.
@@ -50,7 +50,7 @@ Na primeira vez, o Windows pode mostrar o aviso do SmartScreen porque o executá
 
 Depois de atualizar, entre em **Configurações › Sistema** e clique em **Compilar de novo**. Isso leva alguns minutos e ativa as melhorias de desempenho novas no Xenoblade 2.
 
-No Linux, continue na 0.2.8 por enquanto.
+**No Linux, só dessa vez, precisa ser na mão:** o launcher 0.2.8 de Linux saiu com um defeito e não consegue se atualizar. Baixe o `linux-x64.tar.gz` e extraia por cima da pasta antiga. Saves, configurações e jogos continuam lá, e daqui pra frente ele se atualiza sozinho.
 
 ## English
 
@@ -66,14 +66,14 @@ I started this project just for Xenoblade 2 because I wanted to play it on PC wi
 
 These ports target the Switch 2 editions. **No game files are included:** you need to provide your own `.nup` dump.
 
-- **Windows 10 / 11:** Xenoblade 2 and 3 via the latest release.
-- **Linux:** Xenoblade 2 via [v0.2.8](https://github.com/nyx2sw/XC2Recomp/releases/tag/v0.2.8). Support for XC3 and the new launcher on Linux is still in progress.
+- **Windows 10 / 11.**
+- **Linux:** both games and the new launcher, on current distros (Ubuntu 24.04, Fedora 40, Arch and similar). I could only test it in a virtual machine without a real GPU, so let me know how it runs on yours.
 - **GPU:** NVIDIA, AMD, and Intel. I do almost all of my testing on NVIDIA, so if you're on AMD or Intel, [let me know](https://github.com/nyx2sw/XC2Recomp/issues) how it runs.
 - **CPU:** Intel or AMD with AVX2 (roughly 2013 or newer).
 
-**How to play:** download `win-x64.zip` from the [latest release](https://github.com/nyx2sw/XC2Recomp/releases/latest), extract it, run `Xenoblade2Launcher.exe`, and pick a game. The setup wizard will ask for your `.nup` file and handle the rest (and if you close it halfway through, it picks up where it left off). Make sure you have around 45 GB free per game.
+**How to play:** download `win-x64.zip` (Windows) or `linux-x64.tar.gz` (Linux) from the [latest release](https://github.com/nyx2sw/XC2Recomp/releases/latest), extract it, run `Xenoblade2Launcher`, and pick a game. The setup wizard will ask for your `.nup` file and handle the rest (and if you close it halfway through, it picks up where it left off). Make sure you have around 45 GB free per game.
 
-**Updating from an older version?** Just open your existing launcher. It will detect the update and install it automatically while keeping your saves, settings, and games untouched. After updating, go to **Settings › System** and click **Compile again** to enable the new performance improvements in Xenoblade 2. On Linux, stay on 0.2.8 for now.
+**Updating from an older version?** Just open your existing launcher. It will detect the update and install it automatically while keeping your saves, settings, and games untouched. After updating, go to **Settings › System** and click **Compile again** to enable the new performance improvements in Xenoblade 2. On Linux, just this once, update by hand: the 0.2.8 Linux launcher shipped with a bug and can't update itself, so extract `linux-x64.tar.gz` over your old folder. Saves, settings and games stay, and it updates itself from here on.
 
 The launcher UI supports English, Portuguese, Spanish, French, German, Italian, and Japanese. Both games also include an optional Brazilian Portuguese translation (with either Western or Japanese names), alongside all of the games' original languages.
 

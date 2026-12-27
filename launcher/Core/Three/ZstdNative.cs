@@ -1,3 +1,4 @@
+using XC2.Core;
 using System.Runtime.InteropServices;
 
 namespace XC3.Core;
@@ -86,19 +87,19 @@ public sealed class ZstdNative
 
         string? envRuntime = Environment.GetEnvironmentVariable("XC3_RUNTIME_DIR");
         if (!string.IsNullOrWhiteSpace(envRuntime))
-            candidates.Add(Path.Combine(envRuntime, "libzstd.dll"));
+            candidates.Add(Path.Combine(envRuntime, PlatformFiles.Zstd));
 
         if (extraSearchDirs != null)
         {
             foreach (var dir in extraSearchDirs)
             {
                 if (!string.IsNullOrWhiteSpace(dir))
-                    candidates.Add(Path.Combine(dir, "libzstd.dll"));
+                    candidates.Add(Path.Combine(dir, PlatformFiles.Zstd));
             }
         }
 
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "libzstd.dll"));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", "libzstd.dll"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, PlatformFiles.Zstd));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", PlatformFiles.Zstd));
 
         // Caminhos padrão de toolchains locais (MSYS2 / Strawberry Perl do bootstrap)
         string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -112,11 +113,11 @@ public sealed class ZstdNative
         candidates.Add(@"C:\msys64\mingw64\bin\libzstd.dll");
         candidates.Add(@"C:\msys64\clang64\bin\libzstd.dll");
         candidates.Add(@"C:\msys64\ucrt64\bin\libzstd.dll");
-        candidates.Add("libzstd.dll");
+        candidates.Add(PlatformFiles.Zstd);
 
         foreach (var cand in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (cand != "libzstd.dll" && !File.Exists(cand)) continue;
+            if (cand != PlatformFiles.Zstd && !File.Exists(cand)) continue;
             if (NativeLibrary.TryLoad(cand, out IntPtr handle))
             {
                 try

@@ -69,6 +69,17 @@ This creates a clean, stripped, privacy-verified portable folder (`Xenoblade2Lau
 
 ---
 
+## Linux
+
+One source tree serves both systems. On Ubuntu 24.04 with .NET 10, Node.js, Clang/LLVM 23 and `patchelf`:
+
+1. Build the engine from the `engine/` folder of the sources file: `cmake --preset default` with `-DCMAKE_C_FLAGS=-march=x86-64-v3`, target `scarletnx`.
+2. Run `tools/linux/build.sh` from the root of this repository. The variables it needs are listed at its top.
+
+The window is Electron (`launcher/linux-host/`); everything else is the same program as on Windows.
+
+---
+
 ## 5. Run the Pre-Push Privacy & Copyright Audit
 
 Before committing or pushing to a public repository, always run:

@@ -221,18 +221,19 @@ public sealed class SaveManager
         return destinationFolder;
     }
 
+    /// <summary>Where the usual emulators keep their saves. On Linux the yuzu family stays in ~/.local/share and Ryujinx in ~/.config.</summary>
+    public static string[] EmulatorRoots()
+    {
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var family = PlatformFiles.IsLinux ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) : roaming;
+        return [Path.Combine(roaming, "Ryujinx", "bis", "user", "save"),
+            .. new[] { "yuzu", "sudachi", "citron", "eden" }.Select(n => Path.Combine(family, n, "nand", "user", "save"))];
+    }
+
     public static string[] DetectEmulatorSaveDirs()
     {
         var found = new List<string>();
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string[] roots =
-        [
-            Path.Combine(appData, "Ryujinx", "bis", "user", "save"),
-            Path.Combine(appData, "yuzu", "nand", "user", "save"),
-            Path.Combine(appData, "sudachi", "nand", "user", "save"),
-            Path.Combine(appData, "citron", "nand", "user", "save"),
-            Path.Combine(appData, "eden", "nand", "user", "save"),
-        ];
+        var roots = EmulatorRoots();
 
         foreach (var root in roots)
         {

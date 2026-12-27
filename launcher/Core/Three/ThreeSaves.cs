@@ -17,10 +17,8 @@ public static class ThreeSaves
     /// <summary>Saves the usual emulators keep on this computer.</summary>
     public static Found[] Detect()
     {
-        string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var list = new List<Found>();
-        foreach (var root in new[] { Path.Combine("Ryujinx", "bis", "user", "save"), Path.Combine("yuzu", "nand", "user", "save"), Path.Combine("sudachi", "nand", "user", "save"), Path.Combine("citron", "nand", "user", "save"), Path.Combine("eden", "nand", "user", "save") }
-            .Select(r => Path.Combine(roaming, r)).Where(Directory.Exists))
+        foreach (var root in SaveManager.EmulatorRoots().Where(Directory.Exists))
             try
             {
                 foreach (var folder in Directory.EnumerateFiles(root, "bf3*.sav", SearchOption.AllDirectories).Select(f => Path.GetDirectoryName(f)!).Distinct())
@@ -35,7 +33,7 @@ public static class ThreeSaves
     {
         string source = File.Exists(from) ? Path.GetDirectoryName(from)! : from, home = Home(game);
         if (!Directory.Exists(source)) throw new InvalidOperationException("Pasta indisponível.");
-        if (Path.GetFullPath(source).TrimEnd('\\').Equals(Path.GetFullPath(home).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Esses saves já são os do jogo.");
+        if (Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(home)), PlatformFiles.PathComparison)) throw new InvalidOperationException("Esses saves já são os do jogo.");
         var files = In(source);
         if (!files.Any(Slot))
         {

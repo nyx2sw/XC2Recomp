@@ -297,7 +297,7 @@
     clouds:['Nuvens','Detalhadas dá contorno e volume às mesmas nuvens do céu. Forma, lugar e cor não mudam.'],
     tonemap:['Mapeamento de tons','Ajusta o contraste e a transição entre regiões escuras e altas luzes.'],
     bloom_mode:['Bloom','O modo físico controla a intensidade do brilho em torno das fontes de luz.'],
-    hdr:['Saída HDR10','Só com um monitor HDR e o HDR ligado no Windows.'],
+    hdr:['Saída HDR10','Só com um monitor HDR e o HDR ligado no sistema.'],
     hdr_peak_nits:['Pico de brilho','Ajuste ao brilho máximo do monitor para preservar os detalhes das áreas claras.'],
     hdr_paper_white:['Branco de referência','Controla o brilho de referência da interface e do conteúdo SDR em HDR.'],
     discord_presence:['Atividade no Discord','Mostra no seu perfil a capa, a campanha e o tempo de jogo.'],

@@ -12,7 +12,7 @@ public sealed partial class Backend
     Process? external;
     int started;
     ThreeSetup? setupMaker;
-    static bool HasDlss(string game) => File.Exists(Path.Combine(game,"runtime","nvngx_dlss.dll"));
+    static bool HasDlss(string game) => File.Exists(Path.Combine(game,"runtime",PlatformFiles.DlssLibrary));
     string? dlssThree; // how far the download is, while there is one
     void FetchDlssThree(string game)
     {
@@ -127,7 +127,7 @@ public sealed partial class Backend
                 string id=(string?)request["id"] ?? "";
                 string? notice=null;
                 string? action=(string?)request["action"];
-                if(Host.WinHost.PreviewMode && action is not ("refresh" or "music") && !QaSetup(request))
+                if(Host.ILauncherHost.PreviewMode && action is not ("refresh" or "music") && !QaSetup(request))
                 {
                     // Permit a launch test only against the small, independent probe beside the QA profile.
                     var qa=Directory.GetParent(LauncherPaths.DataDir)?.FullName;
@@ -136,7 +136,7 @@ public sealed partial class Backend
                        !string.Equals(trilogy.Inspect(id).Folder,probe,StringComparison.OrdinalIgnoreCase) ||
                        !File.Exists(Path.Combine(probe,"runtime","test-probe.marker")) ||
                        !File.Exists(Path.Combine(probe,"runtime","xenoblade3.runtimeconfig.json")) ||
-                       new FileInfo(Path.Combine(probe,"runtime","xenoblade3.exe")).Length>=1024*1024)
+                       new FileInfo(Path.Combine(probe,"runtime",PlatformFiles.Three)).Length>=1024*1024)
                         throw new InvalidOperationException("Indisponível na prévia.");
                 }
                 switch(action)
@@ -185,7 +185,7 @@ public sealed partial class Backend
                         break;
                     case "locate":
                         var folder = id==Trilogy.First
-                            ? host.PickFile("Escolher o programa do jogo","Programa (*.exe)","*.exe")
+                            ? (PlatformFiles.IsLinux ? host.PickFile("Escolher o programa do jogo","Programa","*") : host.PickFile("Escolher o programa do jogo","Programa (*.exe)","*.exe"))
                             : host.PickFolder("Escolher a pasta do Xenoblade Chronicles 3");
                         if(!string.IsNullOrWhiteSpace(folder))
                         {

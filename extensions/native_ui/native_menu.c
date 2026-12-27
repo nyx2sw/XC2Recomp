@@ -7,10 +7,24 @@
 #include "runtime/native_ui.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#define EXPORT_EXTENSION __declspec(dllexport)
+typedef SRWLOCK MenuLock;
+#define MENU_LOCK_INIT SRWLOCK_INIT
+static void lock_menu(MenuLock *lock) { AcquireSRWLockExclusive(lock); }
+static void unlock_menu(MenuLock *lock) { ReleaseSRWLockExclusive(lock); }
+#else
+#include <pthread.h>
+#define EXPORT_EXTENSION __attribute__((visibility("default")))
+typedef pthread_mutex_t MenuLock;
+#define MENU_LOCK_INIT PTHREAD_MUTEX_INITIALIZER
+static void lock_menu(MenuLock *lock) { pthread_mutex_lock(lock); }
+static void unlock_menu(MenuLock *lock) { pthread_mutex_unlock(lock); }
+#endif
 
 static const SnxNativeUiHost *host;
-static SRWLOCK model_lock = SRWLOCK_INIT;
+static MenuLock model_lock = MENU_LOCK_INIT;
 typedef struct {
   const char *key, *pt, *en, *help_pt, *help_en, *def;
   int page, restart, count;
@@ -784,19 +798,19 @@ static void draw_values(CPU *c) {
   named_text_styled(c, "TXT_pc_info", help, style_info);
 }
 static void begin_edit(void) {
-  AcquireSRWLockExclusive(&model_lock);
+  lock_menu(&model_lock);
   memcpy(staged, current, sizeof staged);
   memcpy(saved, current, sizeof saved);
-  ReleaseSRWLockExclusive(&model_lock);
+  unlock_menu(&model_lock);
   remember_preset();
   page = focus = confirm_back = 0;
   message = NULL;
 }
 static void request_apply(void) {
-  AcquireSRWLockExclusive(&model_lock);
+  lock_menu(&model_lock);
   memcpy(pending, staged, sizeof pending);
   apply_request = 1;
-  ReleaseSRWLockExclusive(&model_lock);
+  unlock_menu(&model_lock);
   message = tr("Aplicando alterações...", "Applying changes...");
 }
 static void panel_back(CPU *c) {
@@ -995,7 +1009,7 @@ static void update_hook(CPU *c, u64 entry) {
   if (this_owner != owner || !panel)
     return;
   int reply = 0;
-  AcquireSRWLockExclusive(&model_lock);
+  lock_menu(&model_lock);
   if (refresh) {
     reply = apply_reply;
     refresh = 0;
@@ -1005,7 +1019,7 @@ static void update_hook(CPU *c, u64 entry) {
           memcpy(saved[i], pending[i], sizeof saved[i]);
     }
   }
-  ReleaseSRWLockExclusive(&model_lock);
+  unlock_menu(&model_lock);
   if (reply) {
     message =
         reply < 0 ? tr("Uma opção está fixa nesta execução.\nAlterações não "
@@ -1042,7 +1056,7 @@ static void poll(void) {
   for (int i = 0; i < COUNT; i++)
     if (settings[i].key)
       host->read_setting(settings[i].key, values[i], 32);
-  AcquireSRWLockExclusive(&model_lock);
+  lock_menu(&model_lock);
   memcpy(current, values, sizeof current);
   if (apply_request) {
     int applied = 0, blocked = 0, changed_restart = 0;
@@ -1071,11 +1085,11 @@ static void poll(void) {
     apply_request = 0;
     refresh = 1;
   }
-  ReleaseSRWLockExclusive(&model_lock);
+  unlock_menu(&model_lock);
 }
-__declspec(dllexport) const SnxNativeUiExtension *
+EXPORT_EXTENSION const SnxNativeUiExtension *
 snx_native_ui_open(const SnxNativeUiHost *api);
-__declspec(dllexport) const SnxNativeUiExtension *
+EXPORT_EXTENSION const SnxNativeUiExtension *
 snx_native_ui_open(const SnxNativeUiHost *api) {
   static const SnxNativeUiExtension extension = {SNX_NATIVE_UI_ABI,
                                                  sizeof extension, poll};

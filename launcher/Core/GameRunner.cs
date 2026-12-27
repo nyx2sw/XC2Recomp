@@ -48,7 +48,14 @@ public sealed class GameRunner
         string reason;
 
         bool strong = GpuTier.IsStrong(hw);
-        if (GpuTier.IsLight(hw))
+        var linuxRadeonPreset = FindLinuxRadeonPreset(hw);
+        if (linuxRadeonPreset is { } radeon && !GpuTier.IsLight(hw))
+        {
+            presetId = radeon.Id;
+            tierLabel = "Equilibrado / 60 FPS";
+            reason = $"Para a {gpuShort} no Linux, o jogo fica em 60 FPS.";
+        }
+        else if (GpuTier.IsLight(hw))
         {
             presetId = "60_1080_qual";
             tierLabel = "Placa simples";
@@ -106,14 +113,26 @@ public sealed class GameRunner
         }
 
         var preset = LaunchPresets.Find(presetId);
+        string presetName = linuxRadeonPreset is null ? preset.Name : preset.Name
+            .Replace("DLSS 4.5", "FSR 3.1", StringComparison.Ordinal)
+            .Replace("DLAA", "FSR 3.1 AA", StringComparison.Ordinal);
         return new HardwareRecommendation(
             RecommendedPresetId: preset.Id,
-            RecommendedPresetName: preset.Name,
+            RecommendedPresetName: presetName,
             UpscalerLabel: upscalerLabel,
             TierLabel: tierLabel,
             Reason: reason,
             DiskWarning: diskWarn
         );
+    }
+
+    internal static LaunchPreset? FindLinuxRadeonPreset(HardwareInfo hw)
+    {
+        if (!PlatformFiles.IsLinux || !hw.GpuVendor.Equals("AMD", StringComparison.OrdinalIgnoreCase))
+            return null;
+        bool use1440p = (hw.ScreenWidth >= 2560 || hw.ScreenHeight >= 1440)
+            && (hw.GpuVramGb <= 0 || hw.GpuVramGb > 6.5);
+        return LaunchPresets.Find(use1440p ? "60_1440_dlss_qual" : "60_1080_dlaa");
     }
 
     public static bool IsGameRunning()
@@ -375,6 +394,7 @@ public sealed class GameRunner
 
     public bool BringGameToFront()
     {
+        if (PlatformFiles.IsLinux) return LinuxDesktop.ActivateGame();
         try
         {
             var procs = Process.GetProcessesByName("xenoblade2");

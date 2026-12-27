@@ -33,10 +33,14 @@ public static class Housekeeping
             Release?.Invoke();
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+#if !XC2_LINUX
             if (rest) using (var me = Process.GetCurrentProcess()) K32EmptyWorkingSet(me.Handle);
+#endif
         }
         catch (Exception ex) { LauncherLog.Write("housekeeping: " + ex.Message); }
     }
 
+#if !XC2_LINUX
     [DllImport("kernel32.dll")] static extern bool K32EmptyWorkingSet(IntPtr process);
+#endif
 }

@@ -13,7 +13,7 @@ public sealed partial class Backend
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    readonly WinHost host;
+    readonly ILauncherHost host;
     readonly Content content;
     readonly string projectRoot;
     readonly LauncherConfig config;
@@ -42,7 +42,7 @@ public sealed partial class Backend
     string activeLaunchProfile = "";
     DateTime playingSince;
 
-    public Backend(WinHost host, Content content, string projectRoot, LauncherConfig config, string? justUpdatedVersion = null)
+    public Backend(ILauncherHost host, Content content, string projectRoot, LauncherConfig config, string? justUpdatedVersion = null)
     {
         this.host = host;
         this.content = content;
@@ -427,7 +427,7 @@ public sealed partial class Backend
                 break;
 
             case "shortcut.desktop":
-                var exe = Environment.ProcessPath ?? Path.Combine(projectRoot, "Xenoblade2Launcher.exe");
+                var exe = Environment.ProcessPath ?? Path.Combine(projectRoot, PlatformFiles.Launcher);
                 var ico = install.VisualKitDir != null
                     ? Path.Combine(install.VisualKitDir, "01_atalhos", "xc2_pc_cristal.ico")
                     : artwork.EnsureCrystalIcon();
@@ -526,7 +526,7 @@ public sealed partial class Backend
 
     void LaunchGame()
     {
-        if(Host.WinHost.PreviewMode)
+        if(Host.ILauncherHost.PreviewMode)
             throw new InvalidOperationException("Indisponível na prévia.");
         lock (libraryLock)
         {
@@ -892,7 +892,7 @@ public sealed partial class Backend
         if (playing || GameRunner.IsGameRunning())
             throw new InvalidOperationException("Feche o jogo primeiro.");
 
-        var picked = host.PickFile("Escolher nvngx_dlss.dll", "NVIDIA DLSS (nvngx_dlss.dll)", "nvngx_dlss*.dll");
+        var picked = host.PickFile($"Escolher {PlatformFiles.DlssLibrary}", "NVIDIA DLSS", PlatformFiles.IsLinux ? "*" : "nvngx_dlss*.dll");
         if (picked == null) return;
 
         var res = DlssDownloader.InstallFromLocalFile(picked, install.InstallDir);
@@ -1003,7 +1003,7 @@ public sealed partial class Backend
             throw new InvalidOperationException("Nenhuma conta Steam local encontrada neste PC.");
 
         string targetExe = launchViaLauncher
-            ? (Environment.ProcessPath ?? Path.Combine(projectRoot, "Xenoblade2Launcher.exe"))
+            ? (Environment.ProcessPath ?? Path.Combine(projectRoot, PlatformFiles.Launcher))
             : install.ExePath;
         string startDir = Path.GetDirectoryName(targetExe) ?? install.InstallDir;
         string? ico = install.VisualKitDir != null
@@ -1036,7 +1036,7 @@ public sealed partial class Backend
             throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
             throw new InvalidOperationException("Feche o jogo primeiro.");
-        if (!File.Exists(Path.Combine(dir, "xenoblade2.exe")))
+        if (!File.Exists(Path.Combine(dir, PlatformFiles.Game)))
             throw new FileNotFoundException("Essa pasta não tem o jogo.", dir);
 
         config.InstallPath = dir;
@@ -1174,7 +1174,7 @@ public sealed partial class Backend
                 }, ct);
 
                 setupRunning = false;
-                if (File.Exists(Path.Combine(resolvedTarget, "xenoblade2.exe")))
+                if (File.Exists(Path.Combine(resolvedTarget, PlatformFiles.Game)))
                 {
                     config.InstallPath = resolvedTarget;
                     config.Save();
@@ -1497,7 +1497,7 @@ public sealed partial class Backend
             _ => install.InstallDir
         };
         Directory.CreateDirectory(target);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
+        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
     }
 
     void OpenFileInShell(string path)

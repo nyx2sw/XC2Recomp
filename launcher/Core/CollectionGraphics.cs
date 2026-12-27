@@ -113,11 +113,11 @@ public static class CollectionGraphics
         // The Ounce backend falls back to FSR 3.1 without the corresponding runtime.
         string dir=Path.Combine(root,"runtime");
         bool xess=File.Exists(Path.Combine(dir,"libxess.dll"));
-        bool dlss=File.Exists(Path.Combine(dir,"snx_dlss.dll")) && File.Exists(Path.Combine(dir,"nvngx_dlss.dll"));
+        bool dlss=File.Exists(Path.Combine(dir,PlatformFiles.DlssBridge)) && File.Exists(Path.Combine(dir,PlatformFiles.DlssLibrary));
         choices["upscale"]=Choices["upscale"].Where(x=>
             (xess||!x.StartsWith("xess_")) && (dlss||!x.StartsWith("dlss_"))).ToArray();
         choices["scene_distance"]=Choices["scene_distance"].Where(x=>x=="original" || File.Exists(Path.Combine(dir,"mae-distance-"+x+".bin"))).ToArray();
-        if (!File.Exists(Path.Combine(root,"xenoblade3_data","pc_ui","presence.dll")))
+        if (!File.Exists(Path.Combine(root,"xenoblade3_data","pc_ui",PlatformFiles.Presence)))
             choices["discord_presence"] = [];
         // Visibility is a per-installation preference. A graphics reset must preserve it.
         var graphics = Start();

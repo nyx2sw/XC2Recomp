@@ -5,12 +5,19 @@
    map-only fallback + dedup + PT/EN live switching). */
 #include "presence.c"
 #include <assert.h>
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 static void quiet(const char *s) { (void)s; }
 static void commit_span(u64 at, size_t bytes) {
   u64 base = at & ~4095ull;
   size_t len = (size_t)((at + bytes - base + 4095ull) & ~4095ull);
+#ifdef _WIN32
   assert(VirtualAlloc(host->memory + base, len, MEM_COMMIT, PAGE_READWRITE));
+#else
+  assert(mprotect(host->memory + base, len, PROT_READ | PROT_WRITE) == 0);
+#endif
 }
 static void put64(u64 at, u64 n) { memcpy(host->memory + at, &n, 8); }
 static void put32(u64 at, u32 n) { memcpy(host->memory + at, &n, 4); }
@@ -19,8 +26,13 @@ static void put8(u64 at, u8 n) { memcpy(host->memory + at, &n, 1); }
 
 int main(void) {
   SnxNativeUiHost fake = {0};
+#ifdef _WIN32
   fake.memory = VirtualAlloc(NULL, AS_SIZE, MEM_RESERVE, PAGE_NOACCESS);
   assert(fake.memory);
+#else
+  fake.memory = mmap(NULL, AS_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  assert(fake.memory != MAP_FAILED);
+#endif
   fake.log = quiet;
   host = &fake;
 
@@ -65,7 +77,7 @@ int main(void) {
   put64(homuri_obj + 0x138, homuri_sub);
   put64(active_profile->hud_ptr, hud_obj);
 
-  InterlockedExchange(&portuguese, 1);
+  atomic_store(&portuguese, 1);
   load_names();
   assert(name_of('M', 9) && name_of('N', 151) && name_of('N', 176));
   assert(name_of('D', 17) && !strcmp(name_of('D', 17), "Lora"));
@@ -180,13 +192,13 @@ int main(void) {
   assert(strstr(json, "\"details\":\"Terra do Desafio\""));
 
   /* 7. Live EN & PT-BR (JP names) language toggle */
-  InterlockedExchange(&portuguese, 0);
+  atomic_store(&portuguese, 0);
   track_live_party();
   describe(json, sizeof json);
   assert(strstr(json, "\"details\":\"Land of Challenge\""));
   assert(strstr(json, "Rex with Reika · Lv. 99"));
 
-  InterlockedExchange(&portuguese, 2);
+  atomic_store(&portuguese, 2);
   put32(map_obj + active_profile->map_off, 9);
   put64(zones_obj + 0x20, zone_obj);
   put16(row_obj, 151);
@@ -201,7 +213,7 @@ int main(void) {
   describe(json, sizeof json);
   assert(strstr(json, "Rex com Homura · Nv. 99"));
   put16(rex + DRIVER_SET_BLADE, 2);
-  InterlockedExchange(&portuguese, 1);
+  atomic_store(&portuguese, 1);
 
   /* 8. Torna ~ The Golden Country (is_torna=1): Lora Vanguard + Jin Rear Guard, then Vanguard switch! */
   put32(torna_obj + 0x8, 1);
@@ -236,21 +248,29 @@ int main(void) {
   describe(json, sizeof json);
   assert(strstr(json, "Torna · Na Tela de Título") && !strstr(json, "state"));
 
-  InterlockedExchange(&portuguese, 2);
+  atomic_store(&portuguese, 2);
   describe(json, sizeof json);
   assert(strstr(json, "Ira · Na Tela de Título") && !strstr(json, "state"));
-  InterlockedExchange(&portuguese, 1);
+  atomic_store(&portuguese, 1);
 
   /* 10. Loading / unmapped pointer fails closed cleanly */
   put32(torna_obj + 0x8, 0);
   put32(map_obj + active_profile->map_off, 0);
+#ifdef _WIN32
   assert(VirtualFree(host->memory + row_obj, 4096, MEM_DECOMMIT));
+#else
+  assert(mprotect(host->memory + row_obj, 4096, PROT_NONE) == 0);
+#endif
   track_location();
   track_live_party();
   describe(json, sizeof json);
   assert(!current_in_world && !current_on_title && !strstr(json, "details") && !strstr(json, "state"));
 
+#ifdef _WIN32
   assert(VirtualFree(fake.memory, 0, MEM_RELEASE));
+#else
+  assert(munmap(fake.memory, AS_SIZE) == 0);
+#endif
   puts("PASS: Rich Presence 2.0 (3.0.1 live GameData/IraGameData/HUD/HomuriName/Common Blades/MOMO/Torna/Title/PT-EN)");
   return 0;
 }

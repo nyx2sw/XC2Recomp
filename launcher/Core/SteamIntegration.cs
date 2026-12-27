@@ -25,7 +25,7 @@ public sealed record SteamAccountInfo(
 public static class SteamIntegration
 {
     public const string ShortcutAppName = "Xenoblade Chronicles 2: PC Edition";
-    static readonly string[] KnownTargets = ["xenoblade2.exe", "Xenoblade2Launcher.exe"];
+    static readonly string[] KnownTargets = [PlatformFiles.Game, PlatformFiles.Launcher];
 
     sealed class Node
     {
@@ -43,6 +43,18 @@ public static class SteamIntegration
 
     public static string? FindSteamRoot()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME") ?? Path.Combine(home, ".local/share");
+            return new[]
+            {
+                Path.Combine(dataHome, "Steam"),
+                Path.Combine(home, ".steam/steam"),
+                Path.Combine(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam")
+            }.FirstOrDefault(root => Directory.Exists(Path.Combine(root, "userdata")));
+        }
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam", false);
@@ -147,7 +159,7 @@ public static class SteamIntegration
             ];
             foreach (var (rel, suf) in assets)
             {
-                var src = Path.Combine(visualKitDir, rel);
+                var src = Path.Combine(visualKitDir, PlatformFiles.LocalPath(rel));
                 if (File.Exists(src))
                 {
                     var dst = Path.Combine(gridDir, $"{appId}{suf}");
@@ -377,6 +389,23 @@ public static class SteamIntegration
     public static string CreateDesktopShortcut(string launcherExePath, string? iconPath)
     {
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (OperatingSystem.IsLinux())
+        {
+            if (string.IsNullOrEmpty(desktop))
+                desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
+            Directory.CreateDirectory(desktop);
+            var entry = Path.Combine(desktop, "xc2recomp.desktop");
+            var iconLine = !string.IsNullOrEmpty(iconPath) && File.Exists(iconPath) ? $"Icon={DesktopValue(iconPath)}\n" : "";
+            var exec = launcherExePath.Replace("%", "%%");
+            foreach (char special in new[] { (char)92, (char)34, (char)36, (char)96 })
+                exec = exec.Replace(special.ToString(), new string((char)92, 1) + special);
+            var next = entry + $".tmp.{Environment.ProcessId}";
+            File.WriteAllText(next, $"[Desktop Entry]\nType=Application\nName={ShortcutAppName}\nExec=\"{DesktopValue(exec)}\"\nPath={DesktopValue(Path.GetDirectoryName(launcherExePath) ?? "")}\n{iconLine}Terminal=false\nCategories=Game;\n");
+            File.SetUnixFileMode(next, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            File.Move(next, entry, overwrite: true);
+            return entry;
+        }
         var lnk = Path.Combine(desktop, "Xenoblade Chronicles 2 PC Edition.lnk");
         var ico = (!string.IsNullOrEmpty(iconPath) && File.Exists(iconPath)) ? iconPath : launcherExePath;
         var wd = Path.GetDirectoryName(launcherExePath) ?? "";
@@ -394,4 +423,5 @@ public static class SteamIntegration
         p?.WaitForExit(8000);
         return lnk;
     }
+    static string DesktopValue(string value) => value.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
 }

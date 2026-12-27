@@ -54,6 +54,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
 
+const LINUX = /Linux/i.test(navigator.platform); // only for the names of files shown on the screen
+
 function fmtBytes(b) {
   if (!b || b <= 0) return '0 B';
   if (b >= 1024 ** 3) return (b / 1024 ** 3).toFixed(2) + ' GiB';
@@ -1169,9 +1171,9 @@ function renderOnboardingInstall() {
     const check = (name, detail, ok, no, soon) => `<div class="row"><div><strong>${name}</strong></div><span class="value ${ok || soon ? '' : 'warn'}">${ok ? detail : no}</span></div>`;
     $('obNupChecklist').innerHTML =
       check('Espaço em disco', diskText, diskOk, 'Pouco espaço') +
-      check('Motor', 'xenoblade2.exe', hasExe, 'Falta') +
+      check('Motor', LINUX ? 'xenoblade2' : 'xenoblade2.exe', hasExe, 'Vem com o launcher', true) +
       check('Arquivos do jogo', 'romfs', hasRom, 'Vem do .nup', true) +
-      check('Código do jogo', 'xenoblade2_code.dll', hasAot, 'Será compilado', true);
+      check('Código do jogo', LINUX ? 'xenoblade2_code.so' : 'xenoblade2_code.dll', hasAot, 'Será compilado', true);
     $('obBackToReadyBtn')?.classList.toggle('hidden', !isReady);
 
     const s = state.setup || { running: false, preflight: null };

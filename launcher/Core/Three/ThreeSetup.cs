@@ -18,13 +18,13 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     const long Output = 33L << 30, Reserve = 8L << 30; // the game extracted, and what is left free on the drive
     // Better with them, and the game opens without: DLSS, the farther scenery, the model of details
     static readonly string[] Extras =
-        ["snx_dlss.dll", "nvngx_dlss.dll", "libxess.dll", "mae-distance-long.bin", "mae-distance-max.bin", "mae-lod-xc3-300.txt"];
+        [PlatformFiles.DlssBridge, PlatformFiles.DlssLibrary, "libxess.dll", "mae-distance-long.bin", "mae-distance-max.bin", "mae-lod-xc3-300.txt"];
 
     /// <summary>Own: what only Xenoblade 3 uses. Program: the engine, the same one for both games, with its libraries beside it.</summary>
     sealed record Engines(string Own, string Program)
     {
         public string Shared => Path.GetDirectoryName(Program)!;
-        public string[] Libraries => [.. Directory.EnumerateFiles(Shared, "*.dll").Select(f => Path.GetFileName(f)!).Where(f => f.StartsWith("lib", StringComparison.OrdinalIgnoreCase) || f.Equals("zlib1.dll", StringComparison.OrdinalIgnoreCase))];
+        public string[] Libraries => PlatformFiles.EngineLibraries(Shared);
         public string? Extra(string name) => new[] { Path.Combine(Own, name), Path.Combine(Shared, name) }.FirstOrDefault(File.Exists);
     }
 
@@ -41,13 +41,13 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     public string Target { get { lock (gate) return target ??= Suggest(); } }
 
     /// <summary>The engine of Xenoblade 3 that comes with the launcher.</summary>
-    static readonly string[] Carried = ["mae-lod-xc3-300.txt", "pc_ui/presence.dll", "xc3-ptbr.bin", "xc3-ptbr-jp.bin", "xenoblade3.hints"]; // the hints last: they say the folder is whole
+    static readonly string[] Carried = ["mae-lod-xc3-300.txt", "pc_ui/" + PlatformFiles.Presence, "xc3-ptbr.bin", "xc3-ptbr-jp.bin", "xenoblade3.hints"]; // the hints last: they say the folder is whole
 
     /// <summary>Who came from an older launcher by its own update has the engine but not this folder: it is taken out of the launcher.</summary>
     public void Unpack()
     {
         string runtime = Path.Combine(projectRoot, "runtime"), own = Path.Combine(runtime, "xc3");
-        if (inside == null || !File.Exists(Path.Combine(runtime, "xenoblade2.exe"))) return;
+        if (inside == null || !File.Exists(Path.Combine(runtime, PlatformFiles.Game))) return;
         int taken = 0;
         try
         {
@@ -73,8 +73,8 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
         foreach (var own in new[] { Environment.GetEnvironmentVariable("XC3_RUNTIME_DIR"), Path.Combine(projectRoot, "runtime", "xc3"), Path.Combine(AppContext.BaseDirectory, "runtime", "xc3") })
         {
             if (string.IsNullOrWhiteSpace(own) || !File.Exists(Path.Combine(own, "xenoblade3.hints"))) continue;
-            foreach (var program in new[] { Path.Combine(own, "xenoblade3.exe"), Path.Combine(own, "..", "xenoblade2.exe") })
-                if (File.Exists(program) && File.Exists(Path.Combine(Path.GetDirectoryName(program)!, "libLLVM-23.dll")) && File.Exists(Path.Combine(Path.GetDirectoryName(program)!, "libzstd.dll")))
+            foreach (var program in new[] { Path.Combine(own, PlatformFiles.Three), Path.Combine(own, "..", PlatformFiles.Game) })
+                if (PlatformFiles.WholeEngine(program))
                     return new(own, Path.GetFullPath(program));
         }
         return null;
@@ -82,7 +82,7 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
 
     static long Free(string path)
     {
-        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace; }
+        try { return new DriveInfo(PlatformFiles.Drive(path)).AvailableFreeSpace; }
         catch { return 0; }
     }
 
@@ -91,6 +91,12 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     {
         string here = Path.Combine(projectRoot, "games", "XC3");
         if (Free(here) >= Output + Reserve) return here;
+        // Linux lists every mount as a drive, many of them not for games: the person's own folder is the other place
+        if (PlatformFiles.IsLinux)
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Free(home) > Free(here) ? Path.Combine(home, "Xenoblade Chronicles 3") : here;
+        }
         try
         {
             var best = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).MaxBy(d => d.AvailableFreeSpace);
@@ -117,7 +123,7 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     {
         string full = Path.GetFullPath(folder);
         // a folder with other things in it gets one of its own inside
-        if (!Started(full) && Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).Any() && !Trilogy.InstalledXc3(full))
+        if (!Started(full) && Directory.Exists(full) && Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories).Any() && !Trilogy.InstalledXc3(full))
             full = Path.Combine(full, "Xenoblade Chronicles 3");
         lock (gate)
         {
@@ -133,9 +139,9 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
         {
             string to = target ??= Suggest();
             reason = CpuCheck.Problem() ??
-                (Engine() == null ? "Falta o motor do Xenoblade 3 junto do launcher (pasta runtime\\xc3). Baixe o pacote completo." :
+                (Engine() == null ? "Falta o motor do Xenoblade 3 junto do launcher (pasta runtime/xc3). Baixe o pacote completo." :
                 Trilogy.InstalledXc3(to) ? "O jogo já está nessa pasta. Volte e use Já tenho instalado." :
-                File.Exists(Path.Combine(to, "xenoblade2.exe")) ? "Essa é a pasta do Xenoblade Chronicles 2. Escolha outra." :
+                File.Exists(Path.Combine(to, PlatformFiles.Game)) ? "Essa é a pasta do Xenoblade Chronicles 2. Escolha outra." :
                 nup != null && Free(to) < need ? $"Falta espaço nesta unidade. Libere {Math.Ceiling((need - Free(to)) / 1073741824.0):0} GB ou escolha outra pasta." : null);
         }
     }
@@ -233,19 +239,19 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     {
         Directory.CreateDirectory(Path.GetDirectoryName(to)!);
         string temp = to + ".part";
-        File.Copy(from, temp, true);
+        PlatformFiles.CopyFile(from, temp, true);
         File.Move(temp, to, true);
     }
 
     void Bring(Engines engine, string to)
     {
         string runtime = Path.Combine(to, "runtime");
-        Copy(engine.Program, Path.Combine(runtime, "xenoblade3.exe"));
+        Copy(engine.Program, Path.Combine(runtime, PlatformFiles.Three));
         foreach (var f in engine.Libraries) Copy(Path.Combine(engine.Shared, f), Path.Combine(runtime, f));
         foreach (var f in Extras) if (engine.Extra(f) is { } from) Copy(from, Path.Combine(runtime, f));
         // DLSS already fetched for Xenoblade 2 serves here too
-        string dlss = Path.Combine(projectRoot, "games", "nvngx_dlss.dll");
-        if (!File.Exists(Path.Combine(runtime, "nvngx_dlss.dll")) && File.Exists(dlss)) Copy(dlss, Path.Combine(runtime, "nvngx_dlss.dll"));
+        string dlss = Path.Combine(projectRoot, "games", PlatformFiles.DlssLibrary);
+        if (!File.Exists(Path.Combine(runtime, PlatformFiles.DlssLibrary)) && File.Exists(dlss)) Copy(dlss, Path.Combine(runtime, PlatformFiles.DlssLibrary));
         // The game has no Portuguese: a translation over its English, with western or Japanese names. Both come along; the .ini says which
         foreach (var f in new[] { "xc3-ptbr.bin", "xc3-ptbr-jp.bin" }) if (File.Exists(Path.Combine(engine.Own, f))) Copy(Path.Combine(engine.Own, f), Path.Combine(runtime, f));
         if (Directory.Exists(Path.Combine(engine.Own, "pc_ui")))
@@ -306,10 +312,10 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     /// <summary>The engine makes the game's code for this processor. It writes beside the final file and only takes its place when whole.</summary>
     static async Task Generate(string[] libraries, string to, Action<double, string?> say, CancellationToken ct)
     {
-        string code = Path.Combine(to, "xenoblade3_code.dll");
+        string code = Path.Combine(to, PlatformFiles.ThreeAot);
         if (File.Exists(code) && File.Exists(Path.Combine(to, "xenoblade3.abi"))) return;
         if (new[] { code, Path.Combine(to, "xenoblade3.abi") }.FirstOrDefault(File.Exists) is { } half) File.Delete(half); // a run that did not end
-        var info = new ProcessStartInfo(Path.Combine(to, "runtime", "xenoblade3.exe"),
+        var info = new ProcessStartInfo(Path.Combine(to, "runtime", PlatformFiles.Three),
             $"-r \"{Path.Combine(Data(to), "exefs")}\" xenoblade3 --outdir \"{to}\" --fp-fast --relax-stack-volatile")
         { WorkingDirectory = to, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Não foi possível preparar o código do jogo.");
@@ -339,7 +345,7 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
         if (ct.IsCancellationRequested) { foreach (var f in new[] { code, Path.Combine(to, "xenoblade3.abi") }) try { File.Delete(f); } catch { } }
         ct.ThrowIfCancellationRequested();
         // it leaves a second copy of the engine beside the game; the one in runtime is the one used
-        foreach (var f in libraries.Concat(Extras).Append("xenoblade3.exe")) try { File.Delete(Path.Combine(to, f)); } catch { }
+        foreach (var f in libraries.Concat(Extras).Append(PlatformFiles.Three)) try { File.Delete(Path.Combine(to, f)); } catch { }
         LauncherLog.Write($"setup3: code in {clock.Elapsed.TotalSeconds:0} s, exit {process.ExitCode}");
         if (process.ExitCode != 0 || !File.Exists(code) || !File.Exists(Path.Combine(to, "xenoblade3.abi")))
         {

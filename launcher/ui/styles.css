@@ -1,8 +1,8 @@
 /* The launcher's one stylesheet. Each title speaks the language of its own menus: the shapes, colours and proportions here were
    measured on the options screens of Xenoblade Chronicles 2 and 3. What moves behind them is in palco.js. */
 :root {
-  --game: Candara, Optima, "Gill Sans Nova", "Yu Gothic UI", Meiryo, "Segoe UI", system-ui, sans-serif;
-  --read: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
+  --game: Candara, Optima, "Gill Sans Nova", "Yu Gothic UI", Meiryo, "Segoe UI", "Noto Sans", Cantarell, "Ubuntu Sans", Ubuntu, "Open Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+  --read: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", Meiryo, "Noto Sans", Cantarell, "Ubuntu Sans", Ubuntu, "Open Sans", "Noto Sans CJK JP", system-ui, sans-serif;
   --lean: italic; --warm: #fffdf0; --mint: #32ffbf; --warn: #ffd584; --ease: cubic-bezier(.22, .8, .24, 1);
   --cut-a: 30vw; --cut-b: 70vw; --edge: 5vw;
 }

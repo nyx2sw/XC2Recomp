@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
@@ -32,6 +33,12 @@ public static class DlssDownloader
     public const string OfficialDownloadUrl =
         "https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/nvngx_dlss.dll";
 
+    const string LinuxVersion = "310.9.16";
+    const long LinuxSize = 59481944;
+    const string LinuxSha256 = "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6";
+    const string LinuxDownloadUrl =
+        "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16";
+
     public const string OfficialRepoUrl = "https://github.com/NVIDIA/DLSS";
 
     static readonly HttpClient Http = CreateHttpClient();
@@ -55,8 +62,9 @@ public static class DlssDownloader
     {
         try
         {
-            string dllPath = Path.Combine(installDir, "nvngx_dlss.dll");
+            string dllPath = Path.Combine(installDir, PlatformFiles.DlssLibrary);
             if (!File.Exists(dllPath)) return null;
+            if (PlatformFiles.IsLinux) return new FileInfo(dllPath).Length == LinuxSize ? LinuxVersion : "instalado";
             var fvi = FileVersionInfo.GetVersionInfo(dllPath);
             string raw = (fvi.FileVersion ?? fvi.ProductVersion ?? "").Trim();
             if (string.IsNullOrEmpty(raw)) return "instalado";
@@ -78,7 +86,7 @@ public static class DlssDownloader
         CancellationToken ct)
     {
         Directory.CreateDirectory(installDir);
-        string destPath = Path.Combine(installDir, "nvngx_dlss.dll");
+        string destPath = Path.Combine(installDir, PlatformFiles.DlssLibrary);
         string tmpPath = destPath + $".dl.{Environment.ProcessId}.tmp";
 
         try
@@ -86,7 +94,7 @@ public static class DlssDownloader
             onProgress?.Invoke(new DlssProgress("Conectando à NVIDIA", 2,
                 "Conectando ao repositório oficial github.com/NVIDIA/DLSS..."));
 
-            using var req = new HttpRequestMessage(HttpMethod.Get, OfficialDownloadUrl);
+            using var req = new HttpRequestMessage(HttpMethod.Get, PlatformFiles.IsLinux ? LinuxDownloadUrl : OfficialDownloadUrl);
             using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
 
@@ -111,20 +119,21 @@ public static class DlssDownloader
                         lastTick = now;
                         double pct = total > 0 ? 5.0 + (double)received / total * 85.0 : 45.0;
                         string detail = total > 0
-                            ? $"Baixando nvngx_dlss.dll oficial… {received / 1048576.0:F1} / {total / 1048576.0:F1} MiB"
-                            : $"Baixando nvngx_dlss.dll oficial… {received / 1048576.0:F1} MiB";
+                            ? $"Baixando {PlatformFiles.DlssLibrary} oficial… {received / 1048576.0:F1} / {total / 1048576.0:F1} MiB"
+                            : $"Baixando {PlatformFiles.DlssLibrary} oficial… {received / 1048576.0:F1} MiB";
                         onProgress?.Invoke(new DlssProgress("Baixando NVIDIA DLSS", pct, detail));
                     }
                 }
             }
 
-            onProgress?.Invoke(new DlssProgress("Verificando assinatura NVIDIA", 93,
-                "Validando assinatura digital Authenticode (NVIDIA Corporation)..."));
+            onProgress?.Invoke(new DlssProgress("Verificando biblioteca NVIDIA", 93, PlatformFiles.IsLinux
+                ? "Validando SHA-256 da biblioteca oficial Linux..."
+                : "Validando assinatura digital Authenticode (NVIDIA Corporation)..."));
 
             var (version, signer, size) = await Task.Run(() => VerifyNvidiaDll(tmpPath), ct);
 
             File.Move(tmpPath, destPath, overwrite: true);
-            LauncherLog.Write($"dlss: installed official nvngx_dlss.dll v{version} ({size:N0} B) signed by '{signer}'");
+            LauncherLog.Write($"dlss: installed official {PlatformFiles.DlssLibrary} v{version} ({size:N0} B), verified by '{signer}'");
 
             var doneDetail = $"NVIDIA DLSS v{version} instalado e verificado ({size / 1048576.0:F1} MiB).";
             onProgress?.Invoke(new DlssProgress("Concluído", 100, doneDetail, IsDone: true));
@@ -145,13 +154,14 @@ public static class DlssDownloader
         var (version, signer, size) = VerifyNvidiaDll(sourcePath);
 
         Directory.CreateDirectory(installDir);
-        string destPath = Path.Combine(installDir, "nvngx_dlss.dll");
+        string destPath = Path.Combine(installDir, PlatformFiles.DlssLibrary);
         if (!Path.GetFullPath(sourcePath).Equals(Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
         {
             string tmpPath = destPath + $".copy.{Environment.ProcessId}.tmp";
             try
             {
                 File.Copy(sourcePath, tmpPath, overwrite: true);
+                if (PlatformFiles.IsLinux) VerifyNvidiaDll(tmpPath);
                 File.Move(tmpPath, destPath, overwrite: true);
             }
             catch
@@ -161,13 +171,22 @@ public static class DlssDownloader
             }
         }
 
-        LauncherLog.Write($"dlss: imported local nvngx_dlss.dll v{version} ({size:N0} B) signed by '{signer}'");
+        LauncherLog.Write($"dlss: imported local {PlatformFiles.DlssLibrary} v{version} ({size:N0} B), verified by '{signer}'");
         return new DlssInstallResult(true, destPath, version, signer, size);
     }
 
     public static (string Version, string SignerSubject, long SizeBytes) VerifyNvidiaDll(string filePath)
     {
         var fi = new FileInfo(filePath);
+        if (PlatformFiles.IsLinux)
+        {
+            if (!fi.Exists || fi.Length != LinuxSize)
+                throw new InvalidDataException("Tamanho inesperado da biblioteca oficial NVIDIA Linux.");
+            using var stream = fi.OpenRead();
+            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(LinuxSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("O SHA-256 da biblioteca NVIDIA não corresponde à versão oficial.");
+            return (LinuxVersion, "NVIDIA Corporation / SHA-256", fi.Length);
+        }
         if (!fi.Exists || fi.Length < 5_000_000)
             throw new InvalidDataException("O arquivo não parece ser uma biblioteca nvngx_dlss.dll válida.");
 

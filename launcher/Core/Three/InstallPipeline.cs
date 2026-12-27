@@ -1,3 +1,4 @@
+using XC2.Core;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -121,7 +122,7 @@ public static class InstallPipeline
                 $"(livre: {freeBytes / 1073741824.0:F2} GiB; necessário com reserva: {reqWithReserve / 1073741824.0:F2} GiB).");
         }
 
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(fullTarget) ?? "", "xenoblade2.exe")))
+        if (File.Exists(Path.Combine(Path.GetDirectoryName(fullTarget) ?? "", PlatformFiles.Game)))
             blockers.Add("Essa é a pasta do Xenoblade Chronicles 2. Escolha outra.");
 
         return new InstallPreflightResult(
@@ -533,9 +534,7 @@ public static class InstallPipeline
     {
         try
         {
-            string? root = Path.GetPathRoot(Path.GetFullPath(path));
-            if (!string.IsNullOrEmpty(root))
-                return new DriveInfo(root).AvailableFreeSpace;
+            return new DriveInfo(PlatformFiles.Drive(path)).AvailableFreeSpace;
         }
         catch { }
         return 0;

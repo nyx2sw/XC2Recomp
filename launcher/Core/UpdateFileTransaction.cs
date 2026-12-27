@@ -18,7 +18,7 @@ sealed class UpdateFileTransaction : IDisposable
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot));
         journalPath = Path.Combine(root, ".xc2-update.json");
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(PlatformFiles.IsLinux ? root : root.ToUpperInvariant())));
         mutex = new Mutex(false, $"XC2PCEdition.Update.{key}");
         bool acquired = false;
         try
@@ -37,7 +37,7 @@ sealed class UpdateFileTransaction : IDisposable
     }
 
     public void Copy(string source, string destination, bool launcher = false) =>
-        Add(destination, path => File.Copy(source, path), launcher);
+        Add(destination, path => PlatformFiles.CopyFile(source, path), launcher);
 
     public void Copy(Func<Stream> openSource, string destination) =>
         Add(destination, path =>
@@ -53,7 +53,7 @@ sealed class UpdateFileTransaction : IDisposable
     void Add(string destination, Action<string> stage, bool launcher = false)
     {
         var path = Path.GetFullPath(destination);
-        if (pending.Any(p => p.File.Destination.Equals(path, StringComparison.OrdinalIgnoreCase)))
+        if (pending.Any(p => p.File.Destination.Equals(path, PlatformFiles.PathComparison)))
             throw new InvalidDataException($"O pacote contém destinos de atualização duplicados: {path}");
         pending.Add((new Replacement(path, File.Exists(path), launcher), stage));
     }
@@ -62,7 +62,7 @@ sealed class UpdateFileTransaction : IDisposable
     {
         if (pending.Count == 0) return;
         ct.ThrowIfCancellationRequested();
-        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var directories = new HashSet<string>(PlatformFiles.PathComparer);
         foreach (var (file, _) in pending)
             for (var dir = Path.GetDirectoryName(file.Destination); dir != null && !Directory.Exists(dir); dir = Path.GetDirectoryName(dir))
                 directories.Add(dir);

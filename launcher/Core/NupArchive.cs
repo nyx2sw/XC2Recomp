@@ -432,7 +432,7 @@ public sealed class NupArchive : IDisposable
         else if (rec.Compression == 1)
         {
             if (zstd == null)
-                throw new InvalidOperationException("Biblioteca nativa libzstd.dll não encontrada para descompressão Zstd.");
+                throw new InvalidOperationException($"Biblioteca nativa {PlatformFiles.Zstd} não encontrada para descompressão Zstd.");
 
             if (rec.RawSize <= 16UL * 1024 * 1024)
             {
@@ -955,24 +955,24 @@ public sealed class NupArchive : IDisposable
                 foreach (var dir in extraDirs)
                 {
                     if (!string.IsNullOrWhiteSpace(dir))
-                        candidates.Add(Path.Combine(dir, "libzstd.dll"));
+                        candidates.Add(Path.Combine(dir, PlatformFiles.Zstd));
                 }
             }
             var envRuntime = Environment.GetEnvironmentVariable("XC2_RUNTIME_DIR");
             if (!string.IsNullOrWhiteSpace(envRuntime))
-                candidates.Add(Path.Combine(envRuntime, "libzstd.dll"));
+                candidates.Add(Path.Combine(envRuntime, PlatformFiles.Zstd));
 
-            candidates.Add(Path.Combine(AppContext.BaseDirectory, "libzstd.dll"));
-            candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", "libzstd.dll"));
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, PlatformFiles.Zstd));
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", PlatformFiles.Zstd));
             var root = GameInstall.FindProjectRoot();
-            candidates.Add(Path.Combine(root, "runtime", "libzstd.dll"));
-            candidates.Add(Path.Combine(root, "games", "libzstd.dll"));
-            candidates.Add(Path.Combine(root, "work", "test", "libzstd.dll"));
-            candidates.Add("libzstd.dll");
+            candidates.Add(Path.Combine(root, "runtime", PlatformFiles.Zstd));
+            candidates.Add(Path.Combine(root, "games", PlatformFiles.Zstd));
+            candidates.Add(Path.Combine(root, "work", "test", PlatformFiles.Zstd));
+            candidates.Add(PlatformFiles.Zstd);
 
             foreach (var cand in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (cand != "libzstd.dll" && !File.Exists(cand)) continue;
+                if (cand != PlatformFiles.Zstd && !File.Exists(cand)) continue;
                 if (NativeLibrary.TryLoad(cand, out IntPtr h))
                 {
                     try { return new ZstdNative(h, cand); }

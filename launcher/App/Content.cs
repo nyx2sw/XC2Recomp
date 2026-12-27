@@ -92,7 +92,7 @@ public sealed class Content
                 var key = Path.GetFileNameWithoutExtension(path["media/art/".Length..]);
                 if (VisualKitDir != null && ArtMap.TryGetValue(key, out var rel))
                 {
-                    var fp = Path.GetFullPath(Path.Combine(VisualKitDir, rel));
+                    var fp = Path.GetFullPath(Path.Combine(VisualKitDir, PlatformFiles.LocalPath(rel)));
                     if (File.Exists(fp)) return (File.ReadAllBytes(fp), "image/png");
                 }
                 return ArtProvider?.Invoke(key);

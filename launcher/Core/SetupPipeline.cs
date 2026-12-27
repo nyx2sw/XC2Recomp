@@ -78,7 +78,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
 
         long freeDisk = GetFreeDiskBytes(targetInstallDir);
         bool hasRomfs = File.Exists(Path.Combine(targetInstallDir, "xenoblade2_data", "romfs", "bf2.ard"));
-        bool hasAot = File.Exists(Path.Combine(targetInstallDir, "xenoblade2_code.dll"));
+        bool hasAot = File.Exists(Path.Combine(targetInstallDir, PlatformFiles.Aot));
 
         long reserve = 15L * 1024 * 1024 * 1024;
         long neededOutput = hasRomfs ? 1024L * 1024 * 1024 : nup.EstimatedOutputBytes;
@@ -92,11 +92,11 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         if (!nup.IsXenoblade2Switch2)
             block = $"Title ID incompatível ({nup.BaseTitleIdHex}). Esperado Xenoblade Chronicles 2 Switch 2 Edition ({NupArchive.Xc2Switch2TitleId:x16}).";
         else if (!nup.ZstdAvailable && nup.TotalUncompressedBytes > 0)
-            block = "libzstd.dll não encontrada para descompressão do pacote .nup.";
+            block = $"{PlatformFiles.Zstd} não encontrada para descompressão do pacote .nup.";
         else if (!diskOk)
             block = $"Espaço insuficiente na unidade de destino (livre: {freeDisk / 1073741824.0:F1} GiB; necessário com reserva de 15 GiB: {reqTotal / 1073741824.0:F1} GiB).";
         else if (!hasCompiler && !hasAot)
-            block = "Executável do runtime/recompilador (xenoblade2.exe ou scarletnx.exe) não encontrado para compilação AOT.";
+            block = $"Executável do runtime/recompilador ({PlatformFiles.Game} ou {PlatformFiles.Compiler}) não encontrado para compilação AOT.";
 
         return new SetupPreflightResult(
             Nup: nup,
@@ -250,14 +250,14 @@ public sealed class NativeSetupPipeline : ISetupPipeline
                 $"Addon {tidHex}.romfs OK: {res.FileCount} arquivos, {res.SizeBytes / 1048576.0:F1} MiB, sha256={res.Sha256Hex[..16]}...");
         }
 
-        // Stage 5: Provision runtime executable, DLLs, AOT hints, PC UI extensions, default xenoblade2.ini
-        Report("Preparando runtime e overlays", 5, 76, "Verificando executável, DLLs, hints AOT, PC UI e xenoblade2.ini...",
+        // Stage 5: Provision runtime, libraries, AOT hints, PC UI extensions and settings
+        Report("Preparando runtime e overlays", 5, 76, "Verificando executável, bibliotecas, hints AOT, PC UI e xenoblade2.ini...",
             "Provisionando runtime e arquivos auxiliares...");
         ProvisionRuntimeFiles(targetDir, request.ProjectRoot, pre.CompilerExePath, request.CopyBundledOverlays);
         EnsureDefaultIni(Path.Combine(targetDir, "xenoblade2.ini"), dataDir, targetDir);
 
-        // Stage 6: AOT Recompilation (xenoblade2_code.dll)
-        string aotPath = Path.Combine(targetDir, "xenoblade2_code.dll");
+        // Stage 6: Native AOT recompilation
+        string aotPath = Path.Combine(targetDir, PlatformFiles.Aot);
         bool aotCompiled = false;
         if (request.ForceRecompileAot || !File.Exists(aotPath))
         {
@@ -265,15 +265,15 @@ public sealed class NativeSetupPipeline : ISetupPipeline
             // is never locked while running; in-place xenoblade2.exe is also supported as fallback.
             string compilerExe = (!string.IsNullOrEmpty(pre.CompilerExePath) && File.Exists(pre.CompilerExePath))
                 ? pre.CompilerExePath
-                : (File.Exists(Path.Combine(targetDir, "xenoblade2.exe"))
-                    ? Path.Combine(targetDir, "xenoblade2.exe")
+                : (File.Exists(Path.Combine(targetDir, PlatformFiles.Game))
+                    ? Path.Combine(targetDir, PlatformFiles.Game)
                     : throw new FileNotFoundException("Executável para recompilação AOT não encontrado."));
 
             string exefsDir = Path.Combine(dataDir, "exefs");
             if (!Directory.Exists(exefsDir) || !File.Exists(Path.Combine(exefsDir, "main")))
                 throw new FileNotFoundException("Pasta exefs/main não encontrada para recompilação AOT.", exefsDir);
 
-            Report("Recompilando código nativo (AOT)", 6, 80, "Compilando binário Ounce64 → x86-64 AVX2/FMA (xenoblade2_code.dll)...",
+            Report("Recompilando código nativo (AOT)", 6, 80, $"Compilando binário Ounce64 → x86-64 AVX2/FMA ({PlatformFiles.Aot})...",
                 $"Executando AOT: \"{compilerExe}\" -r \"{exefsDir}\" xenoblade2 --outdir \"{targetDir}\" --fp-fast --relax-stack-volatile");
 
             int aotLineCount = 0;
@@ -285,13 +285,13 @@ public sealed class NativeSetupPipeline : ISetupPipeline
             }, ct);
 
             if (!File.Exists(aotPath))
-                throw new InvalidOperationException("O recompilador terminou mas xenoblade2_code.dll não foi gerado.");
+                throw new InvalidOperationException($"O recompilador terminou mas {PlatformFiles.Aot} não foi gerado.");
             aotCompiled = true;
         }
         else
         {
-            Report("Recompilando código nativo (AOT)", 6, 95, "xenoblade2_code.dll já presente (recompilação ignorada).",
-                "xenoblade2_code.dll já existente.");
+            Report("Recompilando código nativo (AOT)", 6, 95, $"{PlatformFiles.Aot} já presente (recompilação ignorada).",
+                $"{PlatformFiles.Aot} já existente.");
         }
 
         // Verify final state
@@ -322,10 +322,10 @@ public sealed class NativeSetupPipeline : ISetupPipeline
             throw new FileNotFoundException("Pasta xenoblade2_data/exefs/main não encontrada. Execute a instalação inicial (.nup) primeiro.", exefsDir);
 
         string compilerExe = FindCompilerExe(targetDir, projectRoot)
-            ?? throw new FileNotFoundException("Executável do recompilador (xenoblade2.exe) não encontrado.");
+            ?? throw new FileNotFoundException($"Executável do recompilador ({PlatformFiles.Game}) não encontrado.");
 
         onProgress?.Invoke(new SetupProgress("Recompilando código nativo (AOT)", 1, 1, 8,
-            "Compilando binário Ounce64 → x86-64 com os hints mais recentes...",
+            $"Compilando binário Ounce64 → x86-64 com os hints mais recentes...",
             $"AOT-only: \"{compilerExe}\" -r \"{exefsDir}\" xenoblade2 --outdir \"{targetDir}\" --fp-fast --relax-stack-volatile"));
 
         int lines = 0;
@@ -336,9 +336,9 @@ public sealed class NativeSetupPipeline : ISetupPipeline
             onProgress?.Invoke(new SetupProgress("Recompilando código nativo (AOT)", 1, 1, pct, line, line));
         }, ct);
 
-        string aotPath = Path.Combine(targetDir, "xenoblade2_code.dll");
+        string aotPath = Path.Combine(targetDir, PlatformFiles.Aot);
         if (!File.Exists(aotPath))
-            throw new InvalidOperationException("O recompilador terminou mas xenoblade2_code.dll não foi encontrado.");
+            throw new InvalidOperationException($"O recompilador terminou mas {PlatformFiles.Aot} não foi encontrado.");
 
         sw.Stop();
         var status = GameInstall.Inspect(targetDir, projectRoot, computeHashes: false);
@@ -359,12 +359,18 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         {
             FileName = compilerExe,
             WorkingDirectory = targetDir,
-            Arguments = $"-r \"{exefsDir}\" xenoblade2 --outdir \"{targetDir}\" --fp-fast --relax-stack-volatile",
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        foreach (string arg in new[] { "-r", exefsDir, "xenoblade2", "--outdir", targetDir, "--fp-fast", "--relax-stack-volatile" })
+            psi.ArgumentList.Add(arg);
+        if (PlatformFiles.IsLinux)
+        {
+            psi.ArgumentList.Add("--target");
+            psi.ArgumentList.Add("linux");
+        }
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Não foi possível iniciar o recompilador AOT.");
         using var reg = ct.Register(() =>
@@ -393,10 +399,10 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     {
         var templateDirs = GetExtraSearchDirs(targetDir, projectRoot)
             .Where(d => Directory.Exists(d) && !PathsEqual(d, targetDir))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(PlatformFiles.PathComparer)
             .ToArray();
 
-        string targetExe = Path.Combine(targetDir, "xenoblade2.exe");
+        string targetExe = Path.Combine(targetDir, PlatformFiles.Game);
         if (!string.IsNullOrEmpty(compilerExe) && File.Exists(compilerExe) && !PathsEqual(compilerExe, targetExe))
         {
             bool needsExe = !File.Exists(targetExe) ||
@@ -405,7 +411,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
             if (needsExe) CopyAtomic(compilerExe, targetExe);
         }
 
-        foreach (var dll in RuntimeDlls)
+        foreach (var dll in PlatformFiles.IsLinux ? new[] { PlatformFiles.Zstd, PlatformFiles.DlssBridge, PlatformFiles.DlssLibrary } : RuntimeDlls)
         {
             string dst = Path.Combine(targetDir, dll);
             if (File.Exists(dst)) continue;
@@ -414,6 +420,14 @@ public sealed class NativeSetupPipeline : ISetupPipeline
                 string src = Path.Combine(srcDir, dll);
                 if (File.Exists(src)) { CopyAtomic(src, dst); break; }
             }
+        }
+
+        if (PlatformFiles.IsLinux)
+        {
+            string? bundledLibraries = templateDirs.Select(dir => Path.Combine(dir, "lib"))
+                .FirstOrDefault(Directory.Exists);
+            if (bundledLibraries != null)
+                CopyDirAtomic(bundledLibraries, Path.Combine(targetDir, "lib"));
         }
 
         // Seed pre-discovered indirect branch AOT hints so the first AOT compile reaches full coverage
@@ -457,14 +471,15 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     {
         if (File.Exists(iniPath)) return;
         bool hasPtBr = Directory.Exists(Path.Combine(dataDir, "localization", "pt-br"));
-        bool hasDlss = File.Exists(Path.Combine(targetDir, "nvngx_dlss.dll")) &&
-                       File.Exists(Path.Combine(targetDir, "snx_dlss.dll"));
+        bool hasDlss = File.Exists(Path.Combine(targetDir, PlatformFiles.DlssLibrary)) &&
+                       File.Exists(Path.Combine(targetDir, PlatformFiles.DlssBridge));
         var hw = SystemProbe.Probe(targetDir);
         bool useDlss = hw.IsNvidiaRtx && hasDlss;
         bool highRefresh = hw.MonitorRefreshHz >= 100;
         bool highResGpu = GpuTier.IsStrong(hw) && hw.GpuVramGb >= 11.0 && (hw.ScreenWidth >= 2560 || hw.ScreenHeight >= 1440);
         bool light = GpuTier.IsLight(hw);
-        int targetFps = highRefresh && !light ? 120 : 60;
+        var radeon = light ? null : GameRunner.FindLinuxRadeonPreset(hw);
+        int targetFps = radeon?.TargetFps ?? (highRefresh && !light ? 120 : 60);
 
         var sb = new StringBuilder();
         sb.AppendLine("; Xenoblade Chronicles 2 — Switch 2 Edition 3.0.1 (PC Edition)");
@@ -477,8 +492,8 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         sb.AppendLine();
         sb.AppendLine("[Graphics]");
         sb.AppendLine("quality_preset=custom");
-        sb.AppendLine($"resolution={(light ? "1.25" : highResGpu ? "2.5" : "1.875")}");
-        sb.AppendLine($"upscale={(useDlss ? light ? "dlss_quality" : "dlss_native" : light ? "fsr3_quality" : "auto")}");
+        sb.AppendLine($"resolution={radeon?.ResolutionScale ?? (light ? "1.25" : highResGpu ? "2.5" : "1.875")}");
+        sb.AppendLine($"upscale={radeon?.Upscale.Replace("dlss", "fsr3", StringComparison.Ordinal) ?? (useDlss ? light ? "dlss_quality" : "dlss_native" : light ? "fsr3_quality" : "auto")}");
         sb.AppendLine("dlss_preset=auto");
         sb.AppendLine("upscale_mip_bias=auto");
         sb.AppendLine("upscale_sharpness=0.1");
@@ -521,8 +536,15 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
         string tmp = dst + $".tmp.{Environment.ProcessId}";
-        File.Copy(src, tmp, overwrite: true);
-        File.Move(tmp, dst, overwrite: true);
+        try
+        {
+            PlatformFiles.CopyFile(src, tmp, overwrite: true);
+            File.Move(tmp, dst, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 
     static void CopyDirAtomic(string srcDir, string dstDir)
@@ -535,7 +557,8 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     }
 
     static bool PathsEqual(string a, string b) =>
-        Path.GetFullPath(a).TrimEnd('\\').Equals(Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)).Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), PlatformFiles.PathComparison);
 
     static string[] GetExtraSearchDirs(string targetDir, string projectRoot)
     {
@@ -548,7 +571,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         dirs.Add(targetDir);
         dirs.Add(Path.Combine(projectRoot, "games"));
         dirs.Add(Path.Combine(projectRoot, "work", "test"));
-        return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return dirs.Distinct(PlatformFiles.PathComparer).ToArray();
     }
 
     static string? FindCompilerExe(string targetDir, string projectRoot)
@@ -557,18 +580,18 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         var envRuntime = Environment.GetEnvironmentVariable("XC2_RUNTIME_DIR");
         if (!string.IsNullOrWhiteSpace(envRuntime))
         {
-            candidates.Add(Path.Combine(envRuntime, "xenoblade2.exe"));
-            candidates.Add(Path.Combine(envRuntime, "scarletnx.exe"));
+            candidates.Add(Path.Combine(envRuntime, PlatformFiles.Game));
+            candidates.Add(Path.Combine(envRuntime, PlatformFiles.Compiler));
         }
-        candidates.Add(Path.Combine(projectRoot, "runtime", "xenoblade2.exe"));
-        candidates.Add(Path.Combine(projectRoot, "runtime", "scarletnx.exe"));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", "xenoblade2.exe"));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", "scarletnx.exe"));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "xenoblade2.exe"));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "scarletnx.exe"));
-        candidates.Add(Path.Combine(targetDir, "xenoblade2.exe"));
-        candidates.Add(Path.Combine(projectRoot, "games", "xenoblade2.exe"));
-        candidates.Add(Path.Combine(projectRoot, "work", "test", "xenoblade2.exe"));
+        candidates.Add(Path.Combine(projectRoot, "runtime", PlatformFiles.Game));
+        candidates.Add(Path.Combine(projectRoot, "runtime", PlatformFiles.Compiler));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", PlatformFiles.Game));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtime", PlatformFiles.Compiler));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, PlatformFiles.Game));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, PlatformFiles.Compiler));
+        candidates.Add(Path.Combine(targetDir, PlatformFiles.Game));
+        candidates.Add(Path.Combine(projectRoot, "games", PlatformFiles.Game));
+        candidates.Add(Path.Combine(projectRoot, "work", "test", PlatformFiles.Game));
         return candidates.FirstOrDefault(File.Exists);
     }
 
@@ -576,6 +599,15 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     {
         try
         {
+            if (OperatingSystem.IsLinux())
+            {
+                string fullPath = Path.GetFullPath(path);
+                return DriveInfo.GetDrives()
+                    .Where(drive => drive.IsReady && (fullPath == Path.TrimEndingDirectorySeparator(drive.Name) ||
+                        fullPath.StartsWith(Path.TrimEndingDirectorySeparator(drive.Name).TrimEnd('/') + "/", StringComparison.Ordinal)))
+                    .OrderByDescending(drive => drive.Name.Length)
+                    .First().AvailableFreeSpace;
+            }
             var root = Path.GetPathRoot(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(root))
                 return new DriveInfo(root).AvailableFreeSpace;
