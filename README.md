@@ -21,7 +21,7 @@ O projeto usa as edições de Switch 2 dos jogos. **Os jogos não vêm inclusos 
 - **GPU:** NVIDIA, AMD e Intel.
 - **CPU:** Intel ou AMD com AVX2 (basicamente de 2013 pra cá).
 
-Como eu testo quase tudo no meu PC com placa NVIDIA, se você rodar em AMD ou Intel e puder [abrir uma issue](https://github.com/nyx2sw/XC2Recomp/issues) contando como ficou, ajuda demais.
+Como eu testo quase tudo no meu PC com placa NVIDIA, se você rodar em AMD ou Intel e puder [abrir uma issue](https://github.com/nyx2sw/XenobladeTrilogyRE/issues) contando como ficou, ajuda demais.
 
 ## Desempenho
 
@@ -38,7 +38,7 @@ Se o seu PC for mais modesto, o launcher detecta a sua placa e já sugere uma co
 
 ## Como instalar e jogar
 
-1. Baixe o `win-x64.zip` (Windows) ou o `linux-x64.tar.gz` (Linux) na [página de Releases](https://github.com/nyx2sw/XC2Recomp/releases/latest) e extraia em uma pasta. Reserve cerca de 45 GB livres para cada jogo que for instalar.
+1. Baixe o `win-x64.zip` (Windows) ou o `linux-x64.tar.gz` (Linux) na [página de Releases](https://github.com/nyx2sw/XenobladeTrilogyRE/releases/latest) e extraia em uma pasta. Reserve cerca de 45 GB livres para cada jogo que for instalar.
 2. Abra o `Xenoblade2Launcher` e selecione o jogo.
 3. O instalador vai pedir o arquivo `.nup` da sua cópia e cuida do resto em alguns minutos. Se precisar fechar no meio, ele retoma de onde parou quando você abrir de novo.
 
@@ -68,10 +68,10 @@ These ports target the Switch 2 editions. **No game files are included:** you ne
 
 - **Windows 10 / 11.**
 - **Linux:** both games and the new launcher, on current distros (Ubuntu 24.04, Fedora 40, Arch and similar). I could only test it in a virtual machine without a real GPU, so let me know how it runs on yours.
-- **GPU:** NVIDIA, AMD, and Intel. I do almost all of my testing on NVIDIA, so if you're on AMD or Intel, [let me know](https://github.com/nyx2sw/XC2Recomp/issues) how it runs.
+- **GPU:** NVIDIA, AMD, and Intel. I do almost all of my testing on NVIDIA, so if you're on AMD or Intel, [let me know](https://github.com/nyx2sw/XenobladeTrilogyRE/issues) how it runs.
 - **CPU:** Intel or AMD with AVX2 (roughly 2013 or newer).
 
-**How to play:** download `win-x64.zip` (Windows) or `linux-x64.tar.gz` (Linux) from the [latest release](https://github.com/nyx2sw/XC2Recomp/releases/latest), extract it, run `Xenoblade2Launcher`, and pick a game. The setup wizard will ask for your `.nup` file and handle the rest (and if you close it halfway through, it picks up where it left off). Make sure you have around 45 GB free per game.
+**How to play:** download `win-x64.zip` (Windows) or `linux-x64.tar.gz` (Linux) from the [latest release](https://github.com/nyx2sw/XenobladeTrilogyRE/releases/latest), extract it, run `Xenoblade2Launcher`, and pick a game. The setup wizard will ask for your `.nup` file and handle the rest (and if you close it halfway through, it picks up where it left off). Make sure you have around 45 GB free per game.
 
 **Updating from an older version?** Just open your existing launcher. It will detect the update and install it automatically while keeping your saves, settings, and games untouched. After updating, go to **Settings › System** and click **Compile again** to enable the new performance improvements in Xenoblade 2. On Linux, just this once, update by hand: the 0.2.8 Linux launcher shipped with a bug and can't update itself, so extract `linux-x64.tar.gz` over your old folder. Saves, settings and games stay, and it updates itself from here on.
 

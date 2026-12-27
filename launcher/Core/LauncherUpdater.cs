@@ -47,14 +47,14 @@ public sealed record UpdateApplyResult(
 
 /// <summary>
 /// Self-updater for XC2Recomp Launcher + ScarletNX runtime, extensions, localization packs, and AOT hints.
-/// Queries GitHub Releases (nyx2sw/XC2Recomp), requires SHA-256 checksums,
+/// Queries GitHub Releases (nyx2sw/XenobladeTrilogyRE), requires SHA-256 checksums,
 /// updates runtime files in a recoverable transaction, merges xenoblade2.hints without losing locally discovered hints,
 /// and never touches user ROMs, DLCs, saves, xenoblade2.ini, nvngx_dlss.dll, or shader_cache.
 /// </summary>
 public static class LauncherUpdater
 {
     public const string DefaultOwner = "nyx2sw";
-    public const string DefaultRepo = "XC2Recomp";
+    public const string DefaultRepo = "XenobladeTrilogyRE";
     public const string FallbackVersion = "0.6.0";
 
     static readonly string[] UpdatableRuntimeDlls =
@@ -245,6 +245,7 @@ public static class LauncherUpdater
                          !an.Contains("linux-", StringComparison.OrdinalIgnoreCase))
                 {
                     if (an.Contains("win-x64", StringComparison.OrdinalIgnoreCase) ||
+                        an.Contains("XenobladeTrilogyRE", StringComparison.OrdinalIgnoreCase) ||
                         an.Contains("XC2Recomp", StringComparison.OrdinalIgnoreCase))
                     {
                         if (string.IsNullOrEmpty(assetUrl))
