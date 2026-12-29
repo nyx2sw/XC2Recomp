@@ -1600,7 +1600,10 @@ try
         foreach(var option in new[]{"shadows","shadow_soften","contact_shadows","env_shading","gtao","water_caustics","ssgi","ssr"})
             Assert(!g.ContainsKey(option) && !info.Controls!.Choices.ContainsKey(option) && !info.Controls.Mae.ContainsKey(option),"retired "+option);
         Assert(info.Controls!.Choices["upscale"].Contains("dlss_native") && !info.Controls.Choices["upscale"].Contains("xess_quality"),"runtime capability");
-        Assert(!info.Controls.Choices["upscale"].Contains("fsr4"),"no unsupported Ounce provider");
+        Assert(!info.Controls.Choices["upscale"].Any(Fsr4Files.Picked),"FSR 4 only where there is a model");
+        foreach(var (name,can) in new[]{("AMD Radeon RX 9070",true),("AMD Radeon RX 9060 XT",true),("AMD Radeon RX 7800 XT",true),("AMD Radeon RX 6600",true),("AMD Radeon(TM) 890M Graphics",true),("Radeon RX 580 Series",false),("AMD Radeon RX 5700 XT",false),("Radeon RX Vega 56",false)})
+            Assert(Fsr4Files.Offered("AMD",name)==(can && !PlatformFiles.IsLinux),name);
+        Assert(!Fsr4Files.Offered("NVIDIA","NVIDIA GeForce RTX 5070"),"NVIDIA");
     });
     Check("XC3 internal resolution follows the provider and round trips as a safe launch argument",()=>
     {
@@ -1836,6 +1839,21 @@ try
         if(!OperatingSystem.IsWindows() || any==null) return;
         string copy=Path.Combine(tempRoot,"xenoblade3-icon.exe"); File.Copy(any,copy,true);
         Assert(IconSwap.PutFirst(copy,103),"not put"); Assert(Trilogy.Marked(copy),"mark lost"); Assert(!IconSwap.PutFirst(copy,999),"an icon that is not there");
+    });
+    Check("A fuller translation made here is kept when the engine is replaced", () =>
+    {
+        string a=Path.Combine(tempRoot,"mine.bin"), b=Path.Combine(tempRoot,"ours.bin");
+        byte[] Head(uint n, byte game=7) => [.."XC1PT001"u8,game,0,0,0,4,0,0,0,..BitConverter.GetBytes(n),0,0];
+        File.WriteAllBytes(a,Head(326)); File.WriteAllBytes(b,Head(63));
+        Assert(ThreeSetup.Fuller(a,b) && !ThreeSetup.Fuller(b,a) && !ThreeSetup.Fuller(b,b),"more files");
+        File.WriteAllBytes(b,Head(63,8)); Assert(!ThreeSetup.Fuller(a,b) && !ThreeSetup.Fuller(Path.Combine(tempRoot,"none"),b),"another game, or none");
+    });
+    Check("Whole pipelines are made only of programs the person's game has", () =>
+    {
+        string dir=Path.Combine(tempRoot,"recipes"), list=Path.Combine(dir,"list.snxs"), warm=Path.Combine(dir,"vk_warm.bin"); Directory.CreateDirectory(dir);
+        var none=new byte[24]; "SNXS"u8.CopyTo(none); File.WriteAllBytes(list,none);
+        foreach(int g in new[]{1,2,3}) Assert(XC3.Core.PipelineRecipes.Merge(g,list,warm)==0 && !File.Exists(warm),"game "+g);
+        Assert(CollectionGraphics.LaunchValues(new(){["upscale"]="fsr4_quality"})["upscale"]=="fsr4_quality","FSR 4 is kept");
     });
     Check("A list of effects that is not whole is made again", () =>
     {

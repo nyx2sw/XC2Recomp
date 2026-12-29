@@ -17,7 +17,10 @@ public sealed record HardwareInfo(
     double FreeInstallDriveGb,
     string InstallDriveLetter,
     bool DiskBudgetOk
-);
+)
+{
+    public bool Fsr4 => Fsr4Files.Card;
+}
 
 public static class SystemProbe
 {
@@ -25,6 +28,7 @@ public static class SystemProbe
     {
         if (!OperatingSystem.IsWindows()) return LinuxDesktop.Probe(installDir);
         var (gpuName, gpuVendor, vramGb) = DetectPrimaryGpu();
+        Fsr4Files.Look(gpuVendor, gpuName);
         bool isRtx = gpuName.Contains("RTX", StringComparison.OrdinalIgnoreCase);
         var (sw, sh, hz) = DetectPrimaryDisplay();
         double ramGb = DetectRamGb();

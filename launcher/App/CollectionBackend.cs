@@ -27,6 +27,21 @@ public sealed partial class Backend
             lock(libraryLock) try { SendCollection(say,bad); } catch(Exception ex) { LauncherLog.Write("dlss of 3 end: "+ex.Message); }
         });
     }
+    int fsr4Busy;
+    /// <summary>FSR 4 was picked: AMD's libraries come from AMD's GitHub, once. Until then, and without them, the game uses FSR 3.1.</summary>
+    void FetchFsr4(string folder, string? upscale)
+    {
+        if(!Fsr4Files.Picked(upscale) || !Fsr4Files.Card || !Directory.Exists(folder) || Fsr4Files.Ready(folder)) return;
+        if(Interlocked.Exchange(ref fsr4Busy,1)==1) return;
+        string[] all=[install.InstallDir,..new[]{Trilogy.First,Trilogy.Third}.Select(id=>Path.Combine(trilogy?.Inspect(id).Folder ?? "","runtime"))];
+        Toast("Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.");
+        _ = Task.Run(async () =>
+        {
+            try { await Fsr4Files.Fetch(folder,all.Where(x=>x!=folder),_=>{ },CancellationToken.None); Toast("FSR 4 instalado. Vale na próxima vez que o jogo abrir."); }
+            catch(Exception ex) { LauncherLog.Write("fsr4: "+ex); Toast("Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.","error",isError:true); }
+            finally { Interlocked.Exchange(ref fsr4Busy,0); }
+        });
+    }
     ThreeSaves.Found[]? savesAround; // looked for once: some emulators keep thousands of folders
     ThreeSetup SetupThree => setupMaker ??= MakeSetup();
     ThreeSetup? setupOneMaker;
@@ -231,6 +246,7 @@ public sealed partial class Backend
                         trilogy.Apply(request["profile"]?.Deserialize<VideoProfile>(JsonOpts)
                             ?? throw new InvalidOperationException("Perfil inválido."), id);
                         notice="Configurações salvas.";
+                        FetchFsr4(Path.Combine(trilogy.Inspect(id).Folder,"runtime"),trilogy.Inspect(id).Video?.Graphics?.GetValueOrDefault("upscale"));
                         break;
                     case "open":
                         var info=trilogy.Inspect(id);

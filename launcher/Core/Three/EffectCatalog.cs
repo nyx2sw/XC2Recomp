@@ -285,7 +285,7 @@ public static class EffectCatalog
     }
 
     // From the header to the end, 0 when it is not a whole program: the engine's own rule (ampere_shader_hash)
-    static int Length(ReadOnlySpan<byte> b)
+    internal static int Length(ReadOnlySpan<byte> b)
     {
         int n = Math.Min((b.Length - Header) / 16, (Longest - Header) / 16), far = 0;
         if (n > 16384) n = 16384;

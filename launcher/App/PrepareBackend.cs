@@ -57,6 +57,9 @@ public sealed partial class Backend
             list = (say, ct) => Task.Run(() => EffectCatalog.Build(archive, EffectCatalog.FileIn(game, one), ZstdNative.TryLoad([runtime]), say, ct), ct);
         }
         if (!EffectPreparer.Needed(game, plan.FileName)) return false;
+        // AMD's driver on Windows has no quick linking the engine can trust: there each pipeline is made whole
+        Action? whole = (PlatformFiles.IsLinux || hardware.GpuVendor != "AMD") && Environment.GetEnvironmentVariable("XC_LAUNCHER_RECIPES") != "1" ? null : () =>
+            PipelineRecipes.Merge(id == "xc2" ? 2 : id == Trilogy.First ? 1 : 3, id == "xc2" ? Path.Combine(install.ShaderCacheDir, "xc2_shaders.snxs") : EffectCatalog.FileIn(game, id == Trilogy.First), Path.Combine(EffectPreparer.Folder(game), "vk_warm.bin"));
         var mine = new Preparing { Id = id, Stop = new(), Play = play };
         lock (preparingLock) preparing = mine;
         SendPreparing(mine, id);
@@ -76,7 +79,7 @@ public sealed partial class Backend
                         told.Restart();
                     }
                     SendPreparing(mine, id);
-                }, mine.Stop.Token);
+                }, mine.Stop.Token, whole);
             }
             catch (OperationCanceledException) { }
             catch (Exception e) { LauncherLog.Write("effects: " + e); }
@@ -87,6 +90,25 @@ public sealed partial class Backend
             if (open) OpenPrepared(id);
         });
         return true;
+    }
+
+    /// <summary>Xenoblade 2 just installed: ready by the time someone presses Play, as the other two.</summary>
+    void PrepareTwoAhead()
+    {
+        if (!install.IsReadyToPlay || playing || setupRunning || dlssRunning || shaderRunning || updateApplying || GameRunner.IsGameRunning()) return;
+        try
+        {
+            GameRunner.SyncPresetToIni(install, config, hardware);
+            Prepare("xc2", play: false);
+        }
+        catch (Exception e) { LauncherLog.Write("effects after setup: " + e.Message); }
+    }
+
+    /// <summary>Nothing that changes the files of Xenoblade 2 goes on while it runs, or while its effects are compiled: there the engine is open too.</summary>
+    void NeedTwoClosed()
+    {
+        if (PreparingTitle == "xc2") throw new InvalidOperationException("Espere a operação atual terminar.");
+        if (playing || GameRunner.IsGameRunning()) throw new InvalidOperationException("Feche o jogo primeiro.");
     }
 
     void OpenPrepared(string id)

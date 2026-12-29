@@ -652,7 +652,7 @@
 "DLAA suaviza a imagem no tamanho escolhido. DLSS, FSR e XeSS desenham menor e aumentam depois, para ganhar FPS.": "DLAAは選んだ大きさのまま滑らかにします。DLSS、FSR、XeSSは小さく描いて拡大し、FPSを上げます。",
 "Escolha o tamanho da cena 3D antes da saída para o monitor.": "モニターに出力する前の3D画面の大きさです。",
 "K é o mais estável. M é mais nítido em movimento. J deixa menos rastros. L é para o modo Desempenho.": "Kは最も安定、Mは動きがくっきり、Jは残像が少なめ、Lはパフォーマンスモード向けです。",
-"Nitidez do FSR 3.1": "FSR 3.1のシャープネス",
+"Nitidez do FSR": "FSRのシャープネス",
 "Reduza se aparecer granulado no chão ou no capim.": "地面や草がざらついて見えるときは下げてください。",
 "Detalhe de texturas": "テクスチャの細かさ",
 "Valores negativos mostram mais detalhe ao longe. Automático acompanha a resolução interna.": "マイナスにすると遠くが細かくなります。自動では内部解像度に合わせます。",
@@ -690,7 +690,7 @@
 "Não": "いいえ",
 "Ligado": "オン",
 "Disponível com DLSS ou DLAA.": "DLSSまたはDLAAで使えます。",
-"Disponível com FSR 3.1.": "FSR 3.1で使えます。",
+"Disponível com FSR.": "FSRで使えます。",
 "Ative a saída HDR10 para ajustar este valor.": "HDR10出力をオンにすると調整できます。",
 "Sem bordas usa a resolução do monitor. Escolha Janela ou Tela cheia para ajustar.": "ボーダーレスではモニターの解像度を使います。変えるにはウィンドウか全画面を選んでください。",
 "Mantém as distâncias originais do cenário. Use como referência para comparar a qualidade e o FPS.": "元の描画距離のままです。画質とFPSを比べる基準になります。",
@@ -914,5 +914,8 @@
 "O jogo pode travar um pouco na primeira vez em cada lugar": "初めて訪れる場所では少しカクつくことがあります",
 "Preparando": "準備中",
 "Põe o jogo na sua biblioteca, com capa e ícone.": "カバーとアイコン付きでライブラリに追加します。",
-"Abre o jogo direto.": "ゲームを直接起動します。"
+"Abre o jogo direto.": "ゲームを直接起動します。",
+"Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "AMDからFSR 4をダウンロードしています（36 MB）。完了するまではFSR 3.1を使います。",
+"FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4をインストールしました。次回のゲーム起動から有効になります。",
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4をダウンロードできませんでした。ゲームはFSR 3.1のままです。接続を確認して、もう一度FSR 4を選んでください。"
 }

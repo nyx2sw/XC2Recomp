@@ -727,6 +727,10 @@ function renderSettings() {
 
   setSelect('iniWindowMode', ini['Display.window_mode'] || 'auto');
   setSelect('iniOutputRes', ini['Display.output_resolution'] || 'auto');
+  const upscale = $('iniUpscale');
+  if (state.hardware?.fsr4 && !upscale.querySelector('[value^=fsr4]')) // the cards AMD has a model for
+    upscale.querySelector('[value=fsr3_native]').insertAdjacentHTML('beforebegin',
+      [['native', 'Nativo'], ['quality', 'Qualidade'], ['balanced', 'Equilibrado'], ['performance', 'Desempenho']].map(([v, name]) => `<option value="fsr4_${v}">FSR 4 · ${name}</option>`).join(''));
   setSelect('iniUpscale', ini['Graphics.upscale'] || 'off');
   setSelect('iniDlssPreset', ini['Graphics.dlss_preset'] || 'auto');
   setSelect('iniResolution', ini['Graphics.resolution'] || '1');

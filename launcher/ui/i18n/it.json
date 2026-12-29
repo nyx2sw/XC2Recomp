@@ -652,7 +652,7 @@
 "DLAA suaviza a imagem no tamanho escolhido. DLSS, FSR e XeSS desenham menor e aumentam depois, para ganhar FPS.": "DLAA rende uniforme l'immagine alla dimensione scelta. DLSS, FSR e XeSS disegnano più piccolo e poi ingrandiscono, per guadagnare FPS.",
 "Escolha o tamanho da cena 3D antes da saída para o monitor.": "La dimensione della scena 3D prima dell'uscita sul monitor.",
 "K é o mais estável. M é mais nítido em movimento. J deixa menos rastros. L é para o modo Desempenho.": "K è il più stabile. M è più nitido in movimento. J lascia meno scie. L è per la modalità Prestazioni.",
-"Nitidez do FSR 3.1": "Nitidezza FSR 3.1",
+"Nitidez do FSR": "Nitidezza FSR",
 "Reduza se aparecer granulado no chão ou no capim.": "Riducila se il terreno o l'erba appaiono sgranati.",
 "Detalhe de texturas": "Dettaglio delle texture",
 "Valores negativos mostram mais detalhe ao longe. Automático acompanha a resolução interna.": "I valori negativi mostrano più dettagli in lontananza. Automatico segue la risoluzione interna.",
@@ -690,7 +690,7 @@
 "Não": "No",
 "Ligado": "Attivo",
 "Disponível com DLSS ou DLAA.": "Disponibile con DLSS o DLAA.",
-"Disponível com FSR 3.1.": "Disponibile con FSR 3.1.",
+"Disponível com FSR.": "Disponibile con FSR.",
 "Ative a saída HDR10 para ajustar este valor.": "Attiva l'uscita HDR10 per regolare questo valore.",
 "Sem bordas usa a resolução do monitor. Escolha Janela ou Tela cheia para ajustar.": "Senza bordi usa la risoluzione del monitor. Scegli Finestra o Schermo intero per regolarla.",
 "Mantém as distâncias originais do cenário. Use como referência para comparar a qualidade e o FPS.": "Mantiene le distanze originali. Un riferimento per confrontare qualità e FPS.",
@@ -914,5 +914,8 @@
 "O jogo pode travar um pouco na primeira vez em cada lugar": "Il gioco può rallentare la prima volta in ogni luogo",
 "Preparando": "Preparazione",
 "Põe o jogo na sua biblioteca, com capa e ícone.": "Aggiunge il gioco alla tua libreria, con copertina e icona.",
-"Abre o jogo direto.": "Apre subito il gioco."
+"Abre o jogo direto.": "Apre subito il gioco.",
+"Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "Download di FSR 4 da AMD (36 MB). Nel frattempo il gioco usa FSR 3.1.",
+"FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4 installato. Sarà attivo al prossimo avvio del gioco.",
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "Impossibile scaricare FSR 4. Il gioco resta su FSR 3.1. Controlla Internet e scegli di nuovo FSR 4."
 }

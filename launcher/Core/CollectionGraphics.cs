@@ -47,6 +47,7 @@ public static class CollectionGraphics
         ["discord_presence"]=Toggle,
         ["resolution"]=LegacyScales,
         ["upscale"]=["auto","dlss_native","dlss_quality","dlss_balanced","dlss_performance",
+                     "fsr4_native","fsr4_quality","fsr4_balanced","fsr4_performance",
                      "fsr3_native","fsr3_quality","fsr3_balanced","fsr3_performance",
                      "xess_native","xess_ultra_quality","xess_quality","xess_balanced","xess_performance","xess_ultraperf","off"],
         ["dlss_preset"]=["auto","k","m","j","l"],
@@ -67,9 +68,9 @@ public static class CollectionGraphics
         float ratio=provider switch
         {
             "dlss_balanced"=>1.72f,
-            "fsr3_balanced" or "xess_balanced"=>1.7f,
+            "fsr3_balanced" or "fsr4_balanced" or "xess_balanced"=>1.7f,
             "xess_ultra_quality"=>1.3f,
-            "dlss_performance" or "fsr3_performance" or "xess_performance"=>2f,
+            "dlss_performance" or "fsr3_performance" or "fsr4_performance" or "xess_performance"=>2f,
             "xess_ultraperf"=>3f,
             _=>1.5f
         };
@@ -118,7 +119,7 @@ public static class CollectionGraphics
         bool xess=File.Exists(Path.Combine(dir,"libxess.dll"));
         bool dlss=File.Exists(Path.Combine(dir,PlatformFiles.DlssBridge)) && File.Exists(Path.Combine(dir,PlatformFiles.DlssLibrary));
         choices["upscale"]=Choices["upscale"].Where(x=>
-            (xess||!x.StartsWith("xess_")) && (dlss||!x.StartsWith("dlss_"))).ToArray();
+            (xess||!x.StartsWith("xess_")) && (dlss||!x.StartsWith("dlss_")) && (Fsr4Files.Card||!Fsr4Files.Picked(x))).ToArray();
         choices["scene_distance"]=Choices["scene_distance"].Where(x=>x=="original" || File.Exists(Path.Combine(dir,"mae-distance-"+x+".bin"))).ToArray();
         if (!File.Exists(Path.Combine(root,one ? "xenoblade1_data" : "xenoblade3_data","pc_ui",PlatformFiles.Presence)))
             choices["discord_presence"] = [];

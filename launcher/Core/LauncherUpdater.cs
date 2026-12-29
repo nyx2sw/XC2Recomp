@@ -55,7 +55,7 @@ public static class LauncherUpdater
 {
     public const string DefaultOwner = "nyx2sw";
     public const string DefaultRepo = "XenobladeTrilogyRE";
-    public const string FallbackVersion = "0.7.2";
+    public const string FallbackVersion = "0.7.3";
 
     static readonly string[] UpdatableRuntimeDlls =
     [

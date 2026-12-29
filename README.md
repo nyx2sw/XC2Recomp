@@ -18,7 +18,7 @@ O projeto usa as edições de Switch 2 dos jogos (no primeiro, a versão 2.0.0).
 
 - **Windows 10 e 11.**
 - **Linux:** Xenoblade 2 e 3, em distros atuais (Ubuntu 24.04, Fedora 40, Arch e parecidas). Por enquanto ele continua na 0.6.0, e o primeiro jogo ainda não roda lá. Só consegui testar numa máquina virtual, sem placa de vídeo de verdade, então me conta como rodou aí.
-- **GPU:** NVIDIA, AMD e Intel.
+- **GPU:** NVIDIA, AMD e Intel. DLSS nas RTX e FSR 4 nas Radeon RX 6000, 7000 e 9000 (cada um é baixado do GitHub oficial da NVIDIA ou da AMD se você quiser usar). Nas outras, FSR 3.1.
 - **CPU:** Intel ou AMD com AVX2 (basicamente de 2013 pra cá).
 
 Como eu testo quase tudo no meu PC com placa NVIDIA, se você rodar em AMD ou Intel e puder [abrir uma issue](https://github.com/nyx2sw/XenobladeTrilogyRE/issues) contando como ficou, ajuda demais.
@@ -73,7 +73,7 @@ These ports target the Switch 2 editions (version 2.0.0 for the first game). **N
 
 - **Windows 10 / 11.**
 - **Linux:** Xenoblade 2 and 3, on current distros (Ubuntu 24.04, Fedora 40, Arch and similar). It stays on 0.6.0 for now, and the first game doesn't run there yet. I could only test it in a virtual machine without a real GPU, so let me know how it runs on yours.
-- **GPU:** NVIDIA, AMD, and Intel. I do almost all of my testing on NVIDIA, so if you're on AMD or Intel, [let me know](https://github.com/nyx2sw/XenobladeTrilogyRE/issues) how it runs.
+- **GPU:** NVIDIA, AMD, and Intel. DLSS on RTX cards and FSR 4 on Radeon RX 6000, 7000 and 9000, each downloaded from NVIDIA's or AMD's official GitHub if you want it. Everything else uses FSR 3.1. I do almost all of my testing on NVIDIA, so if you're on AMD or Intel, [let me know](https://github.com/nyx2sw/XenobladeTrilogyRE/issues) how it runs.
 - **CPU:** Intel or AMD with AVX2 (roughly 2013 or newer).
 
 **How to play:** download `win-x64.zip` from the [latest release](https://github.com/nyx2sw/XenobladeTrilogyRE/releases/latest) (on Linux, `linux-x64.tar.gz` from [0.6.0](https://github.com/nyx2sw/XenobladeTrilogyRE/releases/tag/v0.6.0)), extract it, run `Xenoblade2Launcher`, and pick a game. The setup wizard will ask for your `.nup` file and handle the rest (and if you close it halfway through, it picks up where it left off). Make sure you have around 45 GB free per game (30 GB for the first one).

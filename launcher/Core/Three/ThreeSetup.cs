@@ -312,7 +312,7 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
             Copy(engine.Program, Path.Combine(runtime, Program));
             if (!one) IconSwap.PutFirst(Path.Combine(runtime, Program), 103); // the cover of 3 in front of the one of 2
             if (engine.Extra(PlatformFiles.DlssBridge) is { } bridge) Copy(bridge, Path.Combine(runtime, PlatformFiles.DlssBridge));
-            foreach (var f in Texts) if (File.Exists(Path.Combine(engine.Own, f))) Copy(Path.Combine(engine.Own, f), Path.Combine(runtime, f));
+            foreach (var f in Texts) if (File.Exists(Path.Combine(engine.Own, f)) && !Fuller(Path.Combine(runtime, f), Path.Combine(engine.Own, f))) Copy(Path.Combine(engine.Own, f), Path.Combine(runtime, f));
             if (Directory.Exists(Path.Combine(engine.Own, "pc_ui")))
                 foreach (var f in Directory.EnumerateFiles(Path.Combine(engine.Own, "pc_ui"))) Copy(f, Path.Combine(Data(at), "pc_ui", Path.GetFileName(f)));
             Copy(Path.Combine(engine.Own, VersionFile), Path.Combine(runtime, VersionFile)); // last: until here it is done again
@@ -320,6 +320,18 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LauncherLog.Write("setup3 refresh: " + e.Message); return false; }
+    }
+    /// <summary>A translation of Xenoblade 1 for the same game with more files than the launcher's (the tutorial pictures, made on this computer) is the person's: it stays.</summary>
+    public static bool Fuller(string mine, string ours)
+    {
+        static (string Game, uint Files) Read(string file)
+        {
+            var b = new byte[20];
+            try { using var s = File.OpenRead(file); s.ReadExactly(b); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ("", 0); }
+            return b.AsSpan(0, 5).SequenceEqual("XC1PT"u8) ? (Convert.ToHexString(b, 0, 16), BitConverter.ToUInt32(b, 16)) : ("", 0);
+        }
+        var (a, c) = (Read(mine), Read(ours));
+        return a.Files > c.Files && a.Game == c.Game && a.Game.Length > 0;
     }
     string[] Texts => one ? ["xc1-ptbr.bin", "xc1-pc.bin"] : ["xc3-ptbr.bin", "xc3-ptbr-jp.bin"];
 

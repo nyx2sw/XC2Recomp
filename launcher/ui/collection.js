@@ -280,6 +280,7 @@
   const providers={
     auto:'Automático',off:'Desligado',dlss_native:'DLAA · Nativo',dlss_quality:'DLSS · Qualidade',
     dlss_balanced:'DLSS · Equilibrado',dlss_performance:'DLSS · Desempenho',
+    fsr4_native:'FSR 4 · Nativo',fsr4_quality:'FSR 4 · Qualidade',fsr4_balanced:'FSR 4 · Equilibrado',fsr4_performance:'FSR 4 · Desempenho',
     fsr3_native:'FSR 3.1 · Nativo',fsr3_quality:'FSR 3.1 · Qualidade',
     fsr3_balanced:'FSR 3.1 · Equilibrado',fsr3_performance:'FSR 3.1 · Desempenho',
     xess_native:'XeSS · Nativo',xess_quality:'XeSS · Qualidade',xess_ultra_quality:'XeSS · Ultraqualidade',
@@ -296,7 +297,7 @@
     upscale:['Upscaling','DLAA suaviza a imagem no tamanho escolhido. DLSS, FSR e XeSS desenham menor e aumentam depois, para ganhar FPS.'],
     resolution:['Resolução interna','Escolha o tamanho da cena 3D antes da saída para o monitor.'],
     dlss_preset:['Modelo DLSS 4.5','K é o mais estável. M é mais nítido em movimento. J deixa menos rastros. L é para o modo Desempenho.'],
-    upscale_sharpness:['Nitidez do FSR 3.1','Reduza se aparecer granulado no chão ou no capim.'],
+    upscale_sharpness:['Nitidez do FSR','Reduza se aparecer granulado no chão ou no capim.'],
     upscale_mip_bias:['Detalhe de texturas','Valores negativos mostram mais detalhe ao longe. Automático acompanha a resolução interna.'],
     anisotropy:['Filtro anisotrópico','Reduz o desfoque em superfícies inclinadas, como trilhas, estradas e pisos.'],
     contact_light:['Sombras de contato','Naturais dá sombra ao capim e profundidade a pedras e cantos do cenário. Personagens não mudam.'],
@@ -378,7 +379,7 @@
   function inactive(k){
     const up=valueOf('upscale')||'';
     if(k==='dlss_preset'&&!up.startsWith('dlss_')&&up!=='auto')return 'Disponível com DLSS ou DLAA.';
-    if(k==='upscale_sharpness'&&!up.startsWith('fsr3')&&up!=='auto')return 'Disponível com FSR 3.1.';
+    if(k==='upscale_sharpness'&&!up.startsWith('fsr')&&up!=='auto')return 'Disponível com FSR.';
     if(k.startsWith('hdr_')&&valueOf('hdr')!=='1')return 'Ative a saída HDR10 para ajustar este valor.';
     if(k==='output_resolution'&&valueOf('window')==='borderless')return 'Sem bordas usa a resolução do monitor. Escolha Janela ou Tela cheia para ajustar.';
     return '';

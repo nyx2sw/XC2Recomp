@@ -64,7 +64,7 @@ public static class EffectPreparer
     /// list: writes the list when it is not there, saying from 0 to 100. plan: how the game itself opens, so that the
     /// effects are compiled as it will ask for them. say: from 0 to 100 for both parts together.
     /// </summary>
-    public static async Task Run(string game, ProcessStartInfo plan, bool listed, Func<Action<double>, CancellationToken, Task> list, Action<double> say, CancellationToken ct)
+    public static async Task Run(string game, ProcessStartInfo plan, bool listed, Func<Action<double>, CancellationToken, Task> list, Action<double> say, CancellationToken ct, Action? ready = null)
     {
         var clock = Stopwatch.StartNew();
         string engine = plan.FileName, note = "ok";
@@ -78,6 +78,7 @@ public static class EffectPreparer
                 await list(p => say(p * .25), ct);
             }
             ct.ThrowIfCancellationRequested();
+            try { ready?.Invoke(); } catch (Exception e) { LauncherLog.Write("effects, whole pipelines: " + e); } // without them it only compiles as it plays
             var info = new ProcessStartInfo(engine) { WorkingDirectory = plan.WorkingDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, Arguments = plan.Arguments };
             foreach (var a in plan.ArgumentList) info.ArgumentList.Add(a);
             info.Environment.Clear();

@@ -303,8 +303,7 @@ public sealed partial class Backend
                 break;
 
             case "saves.restore":
-                if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo primeiro.");
+                NeedTwoClosed();
                 var path = (string?)m["path"] ?? "";
                 var smRes = new SaveManager(install.SaveUserDir, projectRoot);
                 var restored = smRes.RestoreFromFile(path);
@@ -313,8 +312,7 @@ public sealed partial class Backend
                 break;
 
             case "saves.import.pickFile":
-                if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo primeiro.");
+                NeedTwoClosed();
                 var pickedSav = host.PickFile("Escolher save", "Save (*.sav)", "*.sav");
                 if (pickedSav != null)
                 {
@@ -342,8 +340,7 @@ public sealed partial class Backend
             case "mods.activate":
                 if (unburgerRunning)
                     throw new InvalidOperationException("Espere a operação atual terminar.");
-                if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo primeiro.");
+                NeedTwoClosed();
                 var packId = (string?)m["id"] ?? "";
                 new ModManager(install).SetActiveResourcePack(packId);
                 PushMods();
@@ -355,8 +352,7 @@ public sealed partial class Backend
             case "mods.install.pickZip":
                 if (unburgerRunning)
                     throw new InvalidOperationException("Espere a operação atual terminar.");
-                if (playing || GameRunner.IsGameRunning())
-                    throw new InvalidOperationException("Feche o jogo primeiro.");
+                NeedTwoClosed();
                 var zip = host.PickFile("Escolher mod", "ZIP (*.zip)", "*.zip");
                 if (zip != null)
                 {
@@ -382,6 +378,7 @@ public sealed partial class Backend
 
             case "settings.save":
                 SaveSettings(m);
+                FetchFsr4(install.InstallDir, m["ini"]?["Graphics.upscale"]?.ToString());
                 break;
 
             case "settings.resetRecommended":
@@ -518,6 +515,7 @@ public sealed partial class Backend
                 config.OnboardingVersion = 1;
                 config.Save();
                 PushState("config", config);
+                PrepareTwoAhead();
                 break;
         }
     }
@@ -714,8 +712,7 @@ public sealed partial class Backend
 
     void RebuildShaderCache()
     {
-        if (GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         var stamp = Path.Combine(install.ShaderCacheDir, "vk_precompile.stamp");
         if (File.Exists(stamp)) File.Delete(stamp);
         install = GameInstall.Inspect(install.InstallDir, projectRoot, computeHashes: false);
@@ -727,8 +724,7 @@ public sealed partial class Backend
     {
         if (dlssRunning)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
 
         dlssRunning = true;
         dlssCts?.Dispose();
@@ -807,8 +803,7 @@ public sealed partial class Backend
     {
         if (unburgerRunning)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         if (!install.HasRomfs)
             throw new InvalidOperationException("Instale o jogo primeiro.");
 
@@ -895,8 +890,7 @@ public sealed partial class Backend
     {
         if (dlssRunning)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
 
         var picked = host.PickFile($"Escolher {PlatformFiles.DlssLibrary}", "NVIDIA DLSS", PlatformFiles.IsLinux ? "*" : "nvngx_dlss*.dll");
         if (picked == null) return;
@@ -913,8 +907,7 @@ public sealed partial class Backend
     {
         if (shaderRunning)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         if (!install.HasRomfs)
             throw new InvalidOperationException("Instale o jogo primeiro.");
 
@@ -1040,8 +1033,7 @@ public sealed partial class Backend
     {
         if (updateApplying)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         if (!File.Exists(Path.Combine(dir, PlatformFiles.Game)))
             throw new FileNotFoundException("Essa pasta não tem o jogo.", dir);
 
@@ -1083,8 +1075,7 @@ public sealed partial class Backend
                 Send(new JsonObject { ["t"] = "go", ["s"] = "system" });
             return;
         }
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         bool looksLikeSave =
             filePath.EndsWith(".sav", StringComparison.OrdinalIgnoreCase) ||
             (Directory.Exists(filePath) && File.Exists(Path.Combine(filePath, "bf2savefile.sav")));
@@ -1141,8 +1132,7 @@ public sealed partial class Backend
     {
         if (setupRunning)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         if (string.IsNullOrWhiteSpace(nupPath))
             throw new ArgumentException("Escolha um arquivo .nup.");
 
@@ -1203,6 +1193,7 @@ public sealed partial class Backend
                 }
                 PushFullState(includeHashes: true);
                 Toast(result.Summary);
+                if (config.OnboardingCompleted) PrepareTwoAhead(); // in the guide, once the picture, DLSS and the saves are chosen
             }
             catch (OperationCanceledException)
             {
@@ -1255,8 +1246,7 @@ public sealed partial class Backend
     {
         if (setupRunning)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         if (!install.HasExefsForAot)
             throw new InvalidOperationException("Falta uma parte do jogo. Instale de novo pelo arquivo .nup.");
 
@@ -1379,8 +1369,7 @@ public sealed partial class Backend
     {
         if (updateApplying)
             throw new InvalidOperationException("Espere a operação atual terminar.");
-        if (playing || GameRunner.IsGameRunning())
-            throw new InvalidOperationException("Feche o jogo primeiro.");
+        NeedTwoClosed();
         if (setupRunning || dlssRunning || shaderRunning || AnySetup || PreparingTitle != null || dlssThree != null)
             throw new InvalidOperationException("Espere a operação atual terminar.");
         if (external is { HasExited: false } || trilogy?.Inspect(Trilogy.Third).Running == true || trilogy?.Inspect(Trilogy.First).Running == true)

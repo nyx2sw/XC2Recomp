@@ -145,6 +145,7 @@ public sealed class GameRunner
     {
         if (upscale.StartsWith("dlss", StringComparison.OrdinalIgnoreCase) && (!install.HasDlss || !hw.IsNvidiaRtx))
             return upscale.Replace("dlss", "fsr3", StringComparison.OrdinalIgnoreCase);
+        if (Fsr4Files.Picked(upscale) && !Fsr4Files.Card) return upscale.Replace("fsr4", "fsr3", StringComparison.Ordinal);
         return upscale;
     }
 
@@ -315,7 +316,7 @@ public sealed class GameRunner
             string fpsTag = fps == 0 ? " · Sem limite" : fps > 0 ? $" · {fps} FPS" : "";
             string size = res switch { "1" => "576p", "1.25" => "720p", "1.3333" => "768p", "1.6667" => "960p", "1.875" => "1080p", "2" => "1152p",
                 "2.5" => "1440p", "3.75" => "4K", _ => res + "×" };
-            string how = up switch { "dlss_native" => " DLAA", "off" => "", "auto" => "", _ when up.StartsWith("dlss") => " DLSS", _ when up.StartsWith("fsr") => " FSR 3.1", _ => "" };
+            string how = up switch { "dlss_native" => " DLAA", "off" => "", "auto" => "", _ when up.StartsWith("dlss") => " DLSS", _ when Fsr4Files.Picked(up) => " FSR 4", _ when up.StartsWith("fsr") => " FSR 3.1", _ => "" };
             summary = $"Personalizado · {size}{how}{fpsTag}";
         }
         else if (preset.Id == "original")
