@@ -140,7 +140,7 @@
   // ---------- The screens of one title ----------
   const guided=id=>id==='xc3'||id==='de'&&!!setups.de; // which games the launcher installs by itself: Xenoblade 1 only when its part of the engine came along
   const fresh=()=>guided(selected)&&!titles[selected]?.installed; // the game is not here yet: the guide is what there is to see
-  let step=0, guiding=false, choosing=false, setups={xc3:null,de:null}, preparing={}, starter={presets:[],saves:0,found:[]}; // the guide: its page, whether it is still going on, and what the program said
+  let step=0, guiding=false, choosing=false, setups={xc3:null,de:null}, preparing={}, newer=null, starter={presets:[],saves:0,found:[]}; // the guide: its page, whether it is still going on, and what the program said
   const pages=()=>fresh()||guiding?['','guide']:titles[selected]?.installed&&(selected==='xc3'||titles[selected].controls)?['','saves','settings']:['','settings'];
   function show(name){
     Menu.close();
@@ -506,6 +506,7 @@
       case 'music':setMusic({on:$('tr-music-icon').getAttribute('href')==='#i-mute'});break;
       case 'home':back();break;
       case 'play':case 'locate':request(op);break;
+      case 'update':b.disabled=true;cmd('update.apply');clearTimeout(act.u);act.u=setTimeout(()=>{if(!newer?.applying)b.disabled=false;},4000);break;
       case 'steamAdd':steamPictures(selected).catch(()=>({})).then(pictures=>request('steamAdd',{user:b.dataset.user,pictures}));break;
       case 'steamRemove':request(op,{user:b.dataset.user});break;
       case 'shortcut':request(op);break;
@@ -538,6 +539,13 @@
     }
     if(m.t==='dlss3'){starter.dlss=m.at;const x=$('tr-dlss');if(x)x.textContent=m.at;return;}
     if(m.t==='open'){pendingOpen='';if(page==='shelf'){Palco.skip();}if(!(page==='detail'&&selected===m.id)&&!(page==='xc2'&&m.id==='xc2')){choose(m.id,false);openTitle(m.id);}return;}
+    if(m.t==='update'){
+      newer=m;const b=$('tr-update');b.hidden=false;b.disabled=m.applying;
+      $('tr-update-say').textContent=m.applying?'Atualizando…':'Nova versão '+m.tag;
+      const does=$('tr-update-do');if(m.applying){does.dataset.raw='';does.textContent=m.percent+'%';}else{delete does.dataset.raw;does.textContent='Atualizar agora';}
+      return;
+    }
+    if(m.t==='toast'&&m.error&&!root.hidden&&newer&&!newer.applying){showMessage(m.text,true);$('tr-update').disabled=false;return;}
     if(m.t==='prepare'){
       const was=preparing[m.id];preparing[m.id]=m.run?m:null;
       if(m.id==='xc2')window.renderPreparing?.(preparing.xc2);

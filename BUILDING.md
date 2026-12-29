@@ -1,6 +1,6 @@
 # Building from Source
 
-Since v0.7.0 there are two runtime binaries, each with the recompiler inside: `runtime/xenoblade2.exe` runs Xenoblade Chronicles 2 and 3, and `xenoblade1.exe` runs the first game. The launcher carries the second one and unpacks it into `runtime/xc1/`. Full source, build scripts and flags for both are in `XC2Recomp-v0.7.0-sources.tar.gz`, under `engine/` and `engine-xc1/`. The Linux package is still the one from v0.6.0, with its own sources in that release.
+Since v0.7.0 there are two runtime binaries, each with the recompiler inside: `runtime/xenoblade2.exe` runs Xenoblade Chronicles 2 and 3, and `xenoblade1.exe` runs the first game. The launcher carries the second one and unpacks it into `runtime/xc1/`. Full source, build scripts and flags for both are in `XC2Recomp-v0.7.1-sources.tar.gz`, under `engine/` and `engine-xc1/`. The Linux package is still the one from v0.6.0, with its own sources in that release.
 
 The Brazilian Portuguese files (`xc3-ptbr.bin`, `xc3-ptbr-jp.bin` and `xc1-ptbr.bin`) and the first game's engine are not committed to this repo. They come in the same sources tarball and in the release; without them, the launcher still builds and runs, but it won't offer that translation or the first game.
 

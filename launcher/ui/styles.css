@@ -33,6 +33,14 @@ button:disabled { cursor: default }
 .caption .close:hover { background: #c42b1c }
 #trilogy::before { content: ""; position: absolute; inset: 0 18rem auto 0; height: 2.75rem; z-index: 5; app-region: drag; -webkit-app-region: drag }
 #tr-lang { position: absolute; z-index: 6; top: 0; right: 9rem; height: 2.75rem; padding: 0 1rem; font-size: 1rem; animation: seen .8s 3s backwards }
+/* a new version, said on the first screen */
+#tr-update { position: absolute; z-index: 6; top: .625rem; left: .875rem; height: 2.375rem; padding: 0 1.125rem 0 .875rem; display: flex; align-items: center; gap: .625rem; border-radius: 1.1875rem; background: #f4f7ff; color: #14224d; font-size: 1rem; box-shadow: 0 .125rem .75rem #0006; animation: seen .5s backwards }
+#tr-update[hidden] { display: none }
+#tr-update b { width: .5rem; height: .5rem; border-radius: 50%; background: #2f6bff }
+#tr-update em { font-style: normal; font-weight: 700; padding-left: .75rem; border-left: 1px solid #14224d40 }
+#tr-update:is(:hover, :focus-visible):not(:disabled) { background: #fff; box-shadow: 0 0 0 .125rem #8fb4ff, 0 .125rem .75rem #0006 }
+#tr-update:disabled { opacity: .92 }
+.in-game #tr-update, .sheet-open #tr-update { display: none }
 #tr-lang:hover, #tr-lang.open { background: rgb(255 255 255 / .14) }
 #trilogy[data-view=detail] #tr-lang { display: none }
 #tr-music { position: absolute; z-index: 6; top: .25rem; right: 9rem }

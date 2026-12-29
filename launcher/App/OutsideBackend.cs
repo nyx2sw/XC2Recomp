@@ -14,9 +14,37 @@ public sealed partial class Backend
     string Launcher => Environment.ProcessPath ?? Path.Combine(projectRoot, PlatformFiles.Launcher);
     static string RequestFile => Path.Combine(LauncherPaths.DataDir, "play.request");
 
+    int lookedForUpdate;
+
+    /// <summary>
+    /// As soon as the first screen is there. Until 0.7.0 it was only done inside Xenoblade 2, and whoever played the
+    /// other two never heard of a new version. Without an answer it asks again a little later, three times at most.
+    /// </summary>
+    void LookForUpdate()
+    {
+        if (!config.AutoCheckUpdates || Interlocked.Exchange(ref lookedForUpdate, 1) != 0) return;
+        _ = Task.Run(async () =>
+        {
+            foreach (int wait in new[] { 1, 45, 300 })
+            {
+                await Task.Delay(TimeSpan.FromSeconds(wait));
+                await RunUpdateCheckAsync(manual: false);
+                if (lastUpdateCheck is { } answer && string.IsNullOrEmpty(answer.Error)) return;
+            }
+        });
+    }
+
+    /// <summary>The first screen's own word of it, which does not need the rest of the page to be running.</summary>
+    void SendUpdate(double percent = 0)
+    {
+        if (lastUpdateCheck is { HasUpdate: true } found)
+            host.Post(JsonSerializer.Serialize(new { t = "update", tag = found.LatestTag, applying = updateApplying, percent = Math.Floor(percent) }, JsonOpts));
+    }
+
     void PlayFromOutside()
     {
         if (Interlocked.Exchange(ref playedAtStart, 1) != 0) return;
+        if (PlayAtStart == null && (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT")) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XC2_UPDATE_API_URL")))) LookForUpdate();
         // another launcher, opened by Steam while this one is open, leaves the name of the game here
         var watch = new System.Threading.Timer(_ => { if (TakeRequest() is { } id) Task.Run(() => OpenFromOutside(id)); }, null, 1500, 1500);
         host.Closing += watch.Dispose;

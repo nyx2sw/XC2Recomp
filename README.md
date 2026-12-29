@@ -51,7 +51,7 @@ Dá pra colocar os três na biblioteca da Steam ou na área de trabalho pelas **
 
 ## Já usa uma versão antiga?
 
-**Não precisa baixar tudo de novo.** Basta abrir o launcher antigo que ele avisa da atualização e faz o update sozinho, mantendo seus saves, configurações e jogos intactos.
+**Não precisa baixar tudo de novo.** Basta abrir o launcher antigo que ele avisa da atualização e faz o update sozinho, mantendo seus saves, configurações e jogos intactos. O aviso aparece no topo da primeira tela. Até a 0.7.0, ele só aparecia depois de entrar no Xenoblade 2.
 
 Se você vem de uma versão anterior à 0.6.0, entre depois em **Configurações › Sistema** e clique em **Compilar de novo**, que ativa as melhorias de desempenho do Xenoblade 2.
 
@@ -80,7 +80,7 @@ These ports target the Switch 2 editions (version 2.0.0 for the first game). **N
 
 The first time you open a game, the launcher prepares its effects for your graphics card. It takes a few minutes and keeps the game from stuttering while you play. If you'd rather not wait, there's a **Play without waiting** button. You can also add all three games to your Steam library or desktop from each game's **Settings**.
 
-**Updating from an older version?** Just open your existing launcher. It will detect the update and install it automatically while keeping your saves, settings, and games untouched. If you're coming from a version older than 0.6.0, go to **Settings › System** afterward and click **Compile again** to get the performance improvements in Xenoblade 2. On Linux, the 0.2.8 launcher shipped with a bug and can't update itself, so extract the 0.6.0 `linux-x64.tar.gz` over your old folder.
+**Updating from an older version?** Just open your existing launcher. It will detect the update and install it automatically while keeping your saves, settings, and games untouched. The notice is at the top of the first screen. Up to 0.7.0, it only showed up after opening Xenoblade 2. If you're coming from a version older than 0.6.0, go to **Settings › System** afterward and click **Compile again** to get the performance improvements in Xenoblade 2. On Linux, the 0.2.8 launcher shipped with a bug and can't update itself, so extract the 0.6.0 `linux-x64.tar.gz` over your old folder.
 
 The launcher UI supports English, Portuguese, Spanish, French, German, Italian, and Japanese. All three games also include an optional Brazilian Portuguese translation, alongside their original languages.
 

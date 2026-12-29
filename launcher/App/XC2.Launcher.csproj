@@ -12,7 +12,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
-    <Version>0.7.0</Version>
+    <Version>0.7.1</Version>
     <Product>Xenoblade Chronicles Collection</Product>
     <Deterministic>true</Deterministic>
     <!-- A program that mostly waits: one quiet collector that keeps little, instead of several that keep a lot -->

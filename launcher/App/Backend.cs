@@ -196,14 +196,7 @@ public sealed partial class Backend
 
         // Silent background update check on startup (skipped in automated visual QA screenshot mode)
         bool shotMode = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XC2_LAUNCHER_SHOT"));
-        if (config.AutoCheckUpdates && !shotMode)
-        {
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(1500);
-                await RunUpdateCheckAsync(manual: false);
-            });
-        }
+        if (!shotMode) LookForUpdate(); // already done when the first screen opened, unless it was turned on since
     }
 
     bool AdoptGameChanges()
@@ -1356,6 +1349,7 @@ public sealed partial class Backend
             lastUpdateCheck = res;
             updateChecking = false;
             PushUpdaterState();
+            SendUpdate();
 
             if (res.HasUpdate)
             {
@@ -1387,8 +1381,10 @@ public sealed partial class Backend
             throw new InvalidOperationException("Espere a operação atual terminar.");
         if (playing || GameRunner.IsGameRunning())
             throw new InvalidOperationException("Feche o jogo primeiro.");
-        if (setupRunning || dlssRunning || shaderRunning)
+        if (setupRunning || dlssRunning || shaderRunning || AnySetup || PreparingTitle != null || dlssThree != null)
             throw new InvalidOperationException("Espere a operação atual terminar.");
+        if (external is { HasExited: false } || trilogy?.Inspect(Trilogy.Third).Running == true || trilogy?.Inspect(Trilogy.First).Running == true)
+            throw new InvalidOperationException("Feche o jogo primeiro.");
         if (lastUpdateCheck == null || !lastUpdateCheck.HasUpdate)
             throw new InvalidOperationException("Nenhuma atualização.");
 
@@ -1410,6 +1406,7 @@ public sealed partial class Backend
                     Environment.ProcessPath,
                     prog =>
                     {
+                        SendUpdate(prog.Percent);
                         Send(new JsonObject
                         {
                             ["t"] = "updateProgress",
@@ -1447,6 +1444,7 @@ public sealed partial class Backend
             catch (OperationCanceledException)
             {
                 updateApplying = false;
+                SendUpdate();
                 Send(new JsonObject
                 {
                     ["t"] = "updateProgress",
@@ -1462,6 +1460,7 @@ public sealed partial class Backend
             catch (Exception ex)
             {
                 updateApplying = false;
+                SendUpdate();
                 LauncherLog.Write($"updater: apply failed: {ex.Message}");
                 Send(new JsonObject
                 {
