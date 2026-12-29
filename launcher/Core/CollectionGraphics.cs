@@ -107,9 +107,12 @@ public static class CollectionGraphics
     static bool ValidResolution(string mode,string value) =>
         SizesByMode.TryGetValue(mode,out var sizes) && sizes.Any(r=>r.Scale==value);
 
-    internal static GraphicsOptions Options(string root)
+    // What belongs to Xenoblade 3's own picture has no choices in Xenoblade 1, and its rows are not shown.
+    static readonly string[] OnlyThree = ["hidden_scenery","dynamic_resolution","tonemap","bloom_mode"];
+    internal static GraphicsOptions Options(string root, bool one=false)
     {
         var choices = new Dictionary<string,string[]>(Choices);
+        if (one) foreach (var key in OnlyThree) choices[key] = [];
         // The Ounce backend falls back to FSR 3.1 without the corresponding runtime.
         string dir=Path.Combine(root,"runtime");
         bool xess=File.Exists(Path.Combine(dir,"libxess.dll"));
@@ -117,7 +120,7 @@ public static class CollectionGraphics
         choices["upscale"]=Choices["upscale"].Where(x=>
             (xess||!x.StartsWith("xess_")) && (dlss||!x.StartsWith("dlss_"))).ToArray();
         choices["scene_distance"]=Choices["scene_distance"].Where(x=>x=="original" || File.Exists(Path.Combine(dir,"mae-distance-"+x+".bin"))).ToArray();
-        if (!File.Exists(Path.Combine(root,"xenoblade3_data","pc_ui",PlatformFiles.Presence)))
+        if (!File.Exists(Path.Combine(root,one ? "xenoblade1_data" : "xenoblade3_data","pc_ui",PlatformFiles.Presence)))
             choices["discord_presence"] = [];
         // Visibility is a per-installation preference. A graphics reset must preserve it.
         var graphics = Start();

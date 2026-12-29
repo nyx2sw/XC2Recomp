@@ -26,13 +26,17 @@ internal static class Program
             ? "XC2PCEditionLauncherSingleInstance"
             : @"Local\XC2PCEditionLauncherSingleInstance";
         using var mutex = new Mutex(true, mutexName, out bool isFirst);
+        string? play = ParseStringArg(args, "--play");
+        if (play != null && !SteamIntegration.GameNames.ContainsKey(play)) play = null;
         if (!isFirst && !shotMode)
         {
+            if (play != null) Backend.LeaveRequest(play);
 #if XC2_LINUX
             LinuxHost.RequestActivation();
 #else
             FocusExistingLauncher();
 #endif
+            if (play != null) StayWhile(play); // Steam counts the hours of what it opened
             return 0;
         }
 
@@ -73,13 +77,21 @@ internal static class Program
         ILauncherHost host = new WinHost(content, LauncherPaths.WebViewDataDir, devTools);
 #endif
         host.PageScript = () => Lang.PageScript(config.Language);
-        var backend = new Backend(host, content, projectRoot, config, updatedVersion);
+        var backend = new Backend(host, content, projectRoot, config, updatedVersion) { PlayAtStart = play };
 
         host.Message += backend.OnMessage;
         LauncherLog.Write($"startup: v{LauncherUpdater.CurrentVersion}, root={projectRoot}, host={(PlatformFiles.IsLinux ? "Chromium" : "WebView2")}");
 
         host.Run();
         return 0;
+    }
+
+    static void StayWhile(string game)
+    {
+        string name = Path.GetFileNameWithoutExtension(game == "de" ? PlatformFiles.One : game == "xc3" ? PlatformFiles.Three : PlatformFiles.Game);
+        bool Open() { var all = System.Diagnostics.Process.GetProcessesByName(name); foreach (var p in all) p.Dispose(); return all.Length > 0; }
+        for (int i = 0; i < 300 && !Open(); i++) Thread.Sleep(2000); // the effects may be on their way first
+        while (Open()) Thread.Sleep(2000);
     }
 
     static int ParseIntArg(string[] args, string flag)

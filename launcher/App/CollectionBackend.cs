@@ -29,6 +29,17 @@ public sealed partial class Backend
     }
     ThreeSaves.Found[]? savesAround; // looked for once: some emulators keep thousands of folders
     ThreeSetup SetupThree => setupMaker ??= MakeSetup();
+    ThreeSetup? setupOneMaker;
+    ThreeSetup SetupOne => setupOneMaker ??= MakeSetupOne();
+    static Stream? Inside(string name) => typeof(Backend).Assembly.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\','/') == name) is {} found ? typeof(Backend).Assembly.GetManifestResourceStream(found) : null;
+    ThreeSetup MakeSetupOne()
+    {
+        var made=new ThreeSetup(projectRoot, () => Lang.Current, name => Inside("xc1/"+name), one: true);
+        made.Unpack();
+        return made;
+    }
+    ThreeSetup SetupFor(string id) => id==Trilogy.First ? SetupOne : SetupThree;
+    bool AnySetup => SetupThree.Running || SetupOne.Running;
     ThreeSetup MakeSetup()
     {
         var made=new ThreeSetup(projectRoot, () => Lang.Current, name => typeof(Backend).Assembly.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\','/') == "xc3/" + name) is {} found ? typeof(Backend).Assembly.GetManifestResourceStream(found) : null);
@@ -37,8 +48,8 @@ public sealed partial class Backend
         catch(Exception ex) { LauncherLog.Write("setup3 place: "+ex.Message); }
         return made;
     }
-    void SendSetup() => host.Post(JsonSerializer.Serialize(new {t="setup3", setup=SetupThree.View()},JsonOpts));
-    readonly GameAudioThree audioThree = new(LauncherPaths.MediaCacheDir);
+    void SendSetup(string id) => host.Post(JsonSerializer.Serialize(new {t="setup3", id, setup=SetupFor(id).View()},JsonOpts));
+    readonly GameAudioThree audioThree = new(LauncherPaths.MediaCacheDir), audioOne = new(LauncherPaths.MediaCacheDir, one: true);
 
     // The pictures of the first screen, on a computer that never had them. The screen does not wait: they come in when they arrive.
     void BringArt()
@@ -52,15 +63,21 @@ public sealed partial class Backend
     {
         var de = trilogy!.Inspect(Trilogy.First);
         var three = trilogy.Inspect(Trilogy.Third);
+        if(SetupOne.Running) de=de with {Running=false};
+        if(PreparingTitle is {} effects) { if(effects==Trilogy.First) de=de with {Running=false}; if(effects==Trilogy.Third) three=three with {Running=false}; }
         if(SetupThree.Running) three=three with {Running=false}; // the engine is making the game's code: it is not the game
         content.PreviewFolder=three.Folder;
+        content.PreviewFolderOne=de.Folder;
         var saves=CollectionSlots.Scan(three.Folder);
         var current=GameInstall.Inspect(install.InstallDir,projectRoot,computeHashes:false);
-        var two=new LibraryTitle("xc2", current.IsReadyToPlay, current.InstallDir, playing || GameRunner.IsGameRunning(), false, null, Place:PlaceInTwo(current.SaveUserDir));
+        var two=new LibraryTitle("xc2", current.IsReadyToPlay, current.InstallDir, playing || PreparingTitle!="xc2" && GameRunner.IsGameRunning(), false, null, Place:PlaceInTwo(current.SaveUserDir));
         BringArt();
-        host.Post(JsonSerializer.Serialize(new {t="collection", titles=new[]{de,two,three}, saves,notice,error,
+        host.Post(JsonSerializer.Serialize(new {t="collection", titles=new[]{de,two,three}, saves, savesOne=CollectionSlots.ScanOne(de.Folder), notice,error,
             music=new {on=config.MusicEnabled, level=config.SoundLevel, track=config.MusicTrackThree, tracks=audioThree.List(three.Folder)},
+            musicOne=new {on=config.MusicEnabled, level=config.SoundLevel, track=config.MusicTrackOne, tracks=audioOne.List(de.Folder)},
+            steam=SteamIntegration.DiscoverAccounts().Select(a=>new{user=a.UserId,name=a.PersonaName,open=a.IsSteamRunning,games=a.Games}),
             setup=three.Installed && !SetupThree.Running ? null : SetupThree.View(),
+            setupOne=(de.Installed || !SetupOne.HasEngine) && !SetupOne.Running ? null : SetupOne.View(),
             guide=new {presets=ThreePresets.For(hardware,!three.Installed || HasDlss(three.Folder),!three.Installed || File.Exists(Path.Combine(three.Folder,"runtime","mae-distance-long.bin"))), dlss=!three.Installed || !hardware.IsNvidiaRtx || HasDlss(three.Folder) ? null : dlssThree ?? "", saves=three.Installed ? ThreeSaves.Count(three.Folder) : 0, found=three.Installed ? savesAround ??= ThreeSaves.Detect() : []}},JsonOpts));
     }
 
@@ -86,25 +103,28 @@ public sealed partial class Backend
     // A test of the whole installation, in a place given from outside and nowhere else
     static bool QaSetup(JsonNode request) =>
         Environment.GetEnvironmentVariable("XC3_LAUNCHER_QA") is {Length:>0} place &&
-        ((string?)request["action"] is "setup" or "setupFile" or "setupStart" or "setupCancel" or "video" or "importSave" or "play" or "text" ||
+        ((string?)request["action"] is "setup" or "setupFile" or "setupStart" or "setupCancel" or "video" or "importSave" or "play" or "prepareSkip" or "prepareStop" or "steamAdd" or "steamRemove" or "text" ||
          (string?)request["action"]=="setupTarget" && string.Equals((string?)request["path"],place,StringComparison.OrdinalIgnoreCase));
 
-    void StartSetupThree()
+    void StartSetup(string id)
     {
+        var maker=SetupFor(id); bool one=id==Trilogy.First;
+        if(AnySetup || PreparingTitle!=null) throw new InvalidOperationException("Espere a operação atual terminar.");
         if(updateApplying || setupRunning || shaderRunning) throw new InvalidOperationException("Espere a operação atual terminar.");
-        if(playing || GameRunner.IsGameRunning() || trilogy!.Inspect(Trilogy.Third).Running) throw new InvalidOperationException("Feche o jogo primeiro.");
-        var work=SetupThree.RunAsync(SendSetup);
+        if(playing || GameRunner.IsGameRunning() || trilogy!.Inspect(id).Running) throw new InvalidOperationException("Feche o jogo primeiro.");
+        var work=maker.RunAsync(()=>SendSetup(id));
         if(work.IsFaulted) work.GetAwaiter().GetResult();
-        config.SetupThreeFile=SetupThree.FullFile; config.SetupThreeTarget=SetupThree.Target; config.Save();
+        if(!one) { config.SetupThreeFile=SetupThree.FullFile; config.SetupThreeTarget=SetupThree.Target; config.Save(); }
         _ = Task.Run(async () =>
         {
             string? say=null; bool bad=false;
             try
             {
                 string folder=await work;
-                lock(libraryLock) trilogy!.Adopt(folder);
-                config.SetupThreeFile=config.SetupThreeTarget=null; config.Save();
+                lock(libraryLock) trilogy!.Adopt(folder,id);
+                if(!one) { config.SetupThreeFile=config.SetupThreeTarget=null; config.Save(); }
                 say="Jogo instalado.";
+                lock(libraryLock) try { Prepare(id,play:false); } catch(Exception ex) { LauncherLog.Write("effects after setup: "+ex.Message); }
             }
             catch(OperationCanceledException){say="Cancelado. O que já foi feito fica guardado.";}
             catch(Exception ex)
@@ -143,37 +163,38 @@ public sealed partial class Backend
                 {
                     case "refresh": break;
                     case "setup": // the page was opened: an installation left in the middle comes back with its file and folder
-                        if(!SetupThree.Running && SetupThree.View().File==null && File.Exists(config.SetupThreeFile)) SetupThree.Check(config.SetupThreeFile!);
+                        if(id!=Trilogy.First && !SetupThree.Running && SetupThree.View().File==null && File.Exists(config.SetupThreeFile)) SetupThree.Check(config.SetupThreeFile!);
                         break;
                     case "setupPick":
-                        if(host.PickFile("Escolher o arquivo do Xenoblade Chronicles 3 (.nup)","Pacote NUP (*.nup)","*.nup") is {Length:>0} chosen) SetupThree.Check(chosen);
+                        if(host.PickFile(id==Trilogy.First ? "Escolher o arquivo do Xenoblade Chronicles (.nup)" : "Escolher o arquivo do Xenoblade Chronicles 3 (.nup)","Pacote NUP (*.nup)","*.nup") is {Length:>0} chosen) SetupFor(id).Check(chosen);
                         break;
                     case "setupFile":
-                        SetupThree.Check((string?)request["path"] ?? "");
+                        SetupFor(id).Check((string?)request["path"] ?? "");
                         break;
                     case "setupTarget":
-                        if(((string?)request["path"] ?? host.PickFolder("Escolher onde instalar")) is {Length:>0} place) SetupThree.SetTarget(place);
+                        if(((string?)request["path"] ?? host.PickFolder("Escolher onde instalar")) is {Length:>0} place) SetupFor(id).SetTarget(place);
                         break;
                     case "setupStart":
-                        StartSetupThree();
+                        StartSetup(id);
                         break;
                     case "setupCancel":
-                        SetupThree.Cancel();
+                        SetupFor(id).Cancel();
                         return; // what is running says when it stopped
                     case "dlss":
                         if(trilogy.Inspect(Trilogy.Third) is not {Installed:true, Running:false} here) throw new InvalidOperationException("Feche o jogo primeiro.");
                         FetchDlssThree(here.Folder);
                         break;
                     case "text":
-                        trilogy.ChooseText((string?)request["value"] ?? "",Lang.GameLanguage(Lang.Current) ?? "1");
+                        trilogy.ChooseText((string?)request["value"] ?? "",Lang.GameLanguage(Lang.Current) ?? "1",id==Trilogy.First ? id : Trilogy.Third);
                         break;
                     case "importSave":
-                        if(trilogy.Inspect(Trilogy.Third) is not {Installed:true, Running:false} into) throw new InvalidOperationException("Feche o jogo primeiro.");
+                        bool first=id==Trilogy.First;
+                        if(trilogy.Inspect(first ? id : Trilogy.Third) is not {Installed:true, Running:false} into || first && into.Controls==null) throw new InvalidOperationException("Feche o jogo primeiro.");
                         if(((string?)request["path"] ?? host.PickFolder("Escolher a pasta dos saves")) is {Length:>0} savesFrom)
-                            notice=ThreeSaves.Import(into.Folder,savesFrom)==1 ? "Save importado." : "Saves importados.";
+                            notice=ThreeSaves.Import(into.Folder,savesFrom,first)==1 ? "Save importado." : "Saves importados.";
                         break;
                     case "music": // one switch and one volume for the launcher, one piece for each title
-                        if((string?)request["track"] is {} track) config.MusicTrackThree=track;
+                        if((string?)request["track"] is {} track) { if(id==Trilogy.First) config.MusicTrackOne=track; else config.MusicTrackThree=track; }
                         if((string?)request["level"] is "off" or "low" or "med" or "high") config.SoundLevel=(string)request["level"]!;
                         if((bool?)request["on"] is {} on)
                         {
@@ -193,28 +214,47 @@ public sealed partial class Backend
                             notice="Jogo localizado.";
                         }
                         break;
+                    case "steamAdd":
+                        notice=AddToSteam(id,request);
+                        break;
+                    case "steamRemove":
+                        notice=RemoveFromSteam(id,(string?)request["user"]);
+                        break;
+                    case "shortcut":
+                        SteamIntegration.CreateDesktopShortcut(Launcher,GameProgram(id),SteamIntegration.GameNames[id],"--play "+id);
+                        notice="Atalho criado.";
+                        break;
                     case "minimize":
                         trilogy.Minimize(id,(bool?)request["value"] ?? true);
                         break;
-                    case "video" when id == Trilogy.Third:
+                    case "video" when id is Trilogy.Third or Trilogy.First:
                         trilogy.Apply(request["profile"]?.Deserialize<VideoProfile>(JsonOpts)
-                            ?? throw new InvalidOperationException("Perfil inválido."));
+                            ?? throw new InvalidOperationException("Perfil inválido."), id);
                         notice="Configurações salvas.";
                         break;
                     case "open":
                         var info=trilogy.Inspect(id);
                         if(!info.Installed)throw new InvalidOperationException("Localize o jogo primeiro.");
                         string path=info.Folder;
-                        if (id==Trilogy.Third && (string?)request["what"]=="saves")
-                            path=Path.Combine(path,"xenoblade3_data","save","user");
+                        if ((string?)request["what"]=="saves")
+                            path=Path.Combine(path,id==Trilogy.Third ? "xenoblade3_data" : "xenoblade1_data","save","user");
                         if (!Directory.Exists(path)) throw new IOException("Pasta indisponível.");
                         Process.Start(new ProcessStartInfo(path){UseShellExecute=true})?.Dispose();
                         break;
+                    case "prepareSkip":
+                        StopPreparing(skip:true);
+                        return; // the game opens as soon as the work lets go
+                    case "prepareStop":
+                        StopPreparing(skip:false);
+                        return;
                     case "play":
-                        if(SetupThree.Running) throw new InvalidOperationException("Espere a instalação terminar.");
+                        if(PreparingTitle is {} doing) { if(doing!=id) throw new InvalidOperationException("Espere a operação atual terminar."); Prepare(id,play:true); break; }
+                        if(AnySetup) throw new InvalidOperationException("Espere a instalação terminar.");
                         if(updateApplying || setupRunning || shaderRunning || playing || GameRunner.IsGameRunning() ||
                            external is {HasExited:false} || trilogy.Inspect(Trilogy.Third).Running || trilogy.Inspect(Trilogy.First).Running)
                             throw new InvalidOperationException("Feche o jogo primeiro.");
+                        if((bool?)request["now"]!=true && SetupFor(id).Refresh(trilogy.Inspect(id).Folder)) LauncherLog.Write("collection: engine brought up to date, "+id);
+                        if((bool?)request["now"]!=true && Prepare(id,play:true)) break;
                         bool minimize=trilogy.Inspect(id).Minimize;
                         var process=trilogy.Start(id);
                         external=process;
@@ -229,6 +269,7 @@ public sealed partial class Backend
                                 {
                                     external=null;
                                     host.Quiet(false);
+                                    if(LeaveAfterGame()) return;
                                     if(minimize) host.Activate();
                                     SendCollection(process.ExitCode==0 ? null : "O jogo fechou com um erro.",process.ExitCode!=0);
                                 }
@@ -239,6 +280,7 @@ public sealed partial class Backend
                     default: throw new InvalidOperationException("Ação indisponível.");
                 }
                 SendCollection(notice);
+                if(action=="refresh") PlayFromOutside();
             }
             catch(Exception ex)
             {

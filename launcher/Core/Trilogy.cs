@@ -8,7 +8,7 @@ namespace XC2.Core;
 
 // Keep the two extra titles outside the XC2 installer, updater and save manager.
 public sealed record LibraryPrefs(string DeExe = "", string Xc3Dir = "", bool MinimizeDe = true, bool MinimizeXc3 = true,
-    Dictionary<string,string>? Xc3Launch = null);
+    Dictionary<string,string>? Xc3Launch = null, string OneDir = "", Dictionary<string,string>? OneLaunch = null, bool OneChosen = false);
 public sealed record VideoProfile(string Window, string Fps, string Sync, string Latency, string Counter, string Revision,
     Dictionary<string,string>? Graphics = null);
 public sealed record LibraryTitle(string Id, bool Installed, string Folder, bool Running, bool Minimize, VideoProfile? Video, GraphicsOptions? Controls=null, string? Place=null, string[]? Texts=null, string? Text=null);
@@ -35,7 +35,7 @@ public sealed class Trilogy
     static bool Real(string file) => File.Exists(file) && new FileInfo(file).Length > 0;
     static bool InstalledDe(string? path) => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)
         && (PlatformFiles.IsLinux || Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
-        && !new[]{PlatformFiles.Launcher,PlatformFiles.Game,PlatformFiles.Three}.Contains(Path.GetFileName(path),StringComparer.OrdinalIgnoreCase)
+        && !new[]{PlatformFiles.Launcher,PlatformFiles.Game,PlatformFiles.Three,PlatformFiles.One}.Contains(Path.GetFileName(path),StringComparer.OrdinalIgnoreCase)
         && Real(path);
 
     public static bool InstalledXc3(string? root)
@@ -43,6 +43,23 @@ public sealed class Trilogy
         if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)) return false;
         return new[]{ "runtime/"+PlatformFiles.Three, "xenoblade3.ini", PlatformFiles.ThreeAot, "xenoblade3.abi",
             "xenoblade3_data/exefs/main", "xenoblade3_data/addons/010074f013263009.romfs" }.All(p => Real(Path.Combine(root,p)));
+    }
+    /// <summary>Xenoblade Chronicles DE, Switch 2 Edition, on the engine of the other two. The same places as the third's.</summary>
+    public static bool InstalledOne(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)) return false;
+        return new[]{ "runtime/"+PlatformFiles.One, "xenoblade1.ini", PlatformFiles.OneAot, "xenoblade1.abi",
+            "xenoblade1_data/exefs/main", "xenoblade1_data/addons/0100ff500e34b001.romfs" }.All(p => Real(Path.Combine(root,p)));
+    }
+    // A program of another kind the person pointed at stays what it was, until this one is chosen
+    string OneRoot()
+    {
+        if (!string.IsNullOrEmpty(prefs.OneDir)) return prefs.OneDir;
+        if (InstalledDe(prefs.DeExe)) return "";
+        var places = new List<string> { Path.Combine(project,"games","XC1"), Path.GetFullPath(Path.Combine(project,"..","Xenoblade 3","XC1-PC","jogo")) };
+        // or beside the third game, on whatever drive that one is
+        if (ThirdRoot() is { Length: > 0 } third) places.AddRange([Path.GetFullPath(Path.Combine(third,"..","XC1")), Path.GetFullPath(Path.Combine(third,"..","..","XC1-PC","jogo"))]);
+        return places.FirstOrDefault(InstalledOne) ?? "";
     }
     string ThirdRoot()
     {
@@ -61,11 +78,25 @@ public sealed class Trilogy
         try { return list.Any(p => !p.HasExited); }
         finally { foreach (var p in list) p.Dispose(); }
     }
+    // Discord shows Xenoblade 1 and Future Connected unless the player turned it off, as with Xenoblade 2. The first
+    // launchers saved "off" beside the graphics without asking, so that one is not taken for a choice. The same goes for
+    // how far the scenery is drawn: its grass ends a few steps away, so the farthest there is comes first.
+    Dictionary<string,string>? OneSaved() => prefs.OneChosen ? prefs.OneLaunch :
+        new(prefs.OneLaunch ?? []) { ["discord_presence"]="1", ["scene_distance"]=new[]{"max","long"}.FirstOrDefault(x=>Real(Path.Combine(OneRoot(),"runtime","mae-distance-"+x+".bin"))) ?? "original" };
     public LibraryTitle Inspect(string id)
     {
         CheckId(id);
         if (id == First)
         {
+            string one = OneRoot();
+            if (InstalledOne(one))
+            {
+                VideoProfile? own = null;
+                try { own = ReadProfile(Path.Combine(one,"xenoblade1.ini"),OneSaved()); }
+                catch (Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
+                { LauncherLog.Write("collection INI of 1: " + e.Message); }
+                return new(id,true,one,Active(PlatformFiles.One),prefs.MinimizeDe,own,CollectionGraphics.Options(one,true),null,Texts(one,true),Text(one,true));
+            }
             bool exists = InstalledDe(prefs.DeExe);
             return new(id,exists,exists ? Path.GetDirectoryName(prefs.DeExe)! : "",exists && Active(prefs.DeExe),prefs.MinimizeDe,null);
         }
@@ -75,35 +106,36 @@ public sealed class Trilogy
         VideoProfile? profile = null;
         if (present)
         {
-            try { profile = ReadProfile(Path.Combine(dir,"xenoblade3.ini")); }
+            try { profile = ReadProfile(Path.Combine(dir,"xenoblade3.ini"),prefs.Xc3Launch); }
             catch (Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
             { LauncherLog.Write("collection INI: " + e.Message); }
         }
         return new(id,present,present ? dir : "",running,prefs.MinimizeXc3,profile, present ? CollectionGraphics.Options(dir) : null, null, present ? Texts(dir) : null, present ? Text(dir) : null);
     }
 
-    // The Portuguese text of Xenoblade 3: which files this copy has, and the one its .ini asks for
-    static string[] Texts(string dir)
+    // The Portuguese text of Xenoblade 1 and 3: which files this copy has, and the one its .ini asks for
+    static string[] Texts(string dir, bool one=false)
     {
+        if(one) return Real(Path.Combine(dir,"runtime","xc1-ptbr.bin")) ? ["pt-br","off"] : [];
         bool west=Real(Path.Combine(dir,"runtime","xc3-ptbr.bin")), east=Real(Path.Combine(dir,"runtime","xc3-ptbr-jp.bin"));
         return !west && !east ? [] : [..west ? new[]{"pt-br"} : [], ..east ? new[]{"pt-br-jp"} : [], "off"];
     }
     static readonly Regex TextLine=new(@"(?mi)^([ \t]*translation[ \t]*=[ \t]*)([^;\s]*)");
-    static string? Text(string dir)
+    static string? Text(string dir, bool one=false)
     {
-        var texts=Texts(dir);
+        var texts=Texts(dir,one);
         if(texts.Length==0) return null;
-        try { var m=TextLine.Match(File.ReadAllText(Path.Combine(dir,"xenoblade3.ini"))); return m.Success && texts.Contains(m.Groups[2].Value) ? m.Groups[2].Value : texts[0]; }
+        try { var m=TextLine.Match(File.ReadAllText(Path.Combine(dir,one ? "xenoblade1.ini" : "xenoblade3.ini"))); return m.Success && texts.Contains(m.Groups[2].Value) ? m.Groups[2].Value : texts[0]; }
         catch(IOException) { return texts[0]; }
     }
     /// <summary>Portuguese goes over the game's English, so choosing it also chooses English; leaving it goes back to the person's language.</summary>
-    public void ChooseText(string text, string language)
+    public void ChooseText(string text, string language, string id=Third)
     {
-        var info=Inspect(Third);
+        var info=Inspect(id);
         if(!info.Installed) throw new InvalidOperationException("Localize o jogo primeiro.");
         if(info.Running) throw new InvalidOperationException("Feche o jogo primeiro.");
         if(info.Texts?.Contains(text)!=true) throw new ArgumentException("Opção inválida.");
-        string path=Path.Combine(info.Folder,"xenoblade3.ini");
+        string path=Path.Combine(info.Folder,id==First ? "xenoblade1.ini" : "xenoblade3.ini");
         var old=File.ReadAllBytes(path);
         string ini=new UTF8Encoding(false,true).GetString(old);
         if(TextLine.IsMatch(ini)) ini=TextLine.Replace(ini,m=>m.Groups[1].Value+text,1);
@@ -145,9 +177,15 @@ public sealed class Trilogy
         string full=Path.GetFullPath(selected);
         if(id == First)
         {
+            if (Path.GetFileName(full).Equals(PlatformFiles.One,StringComparison.OrdinalIgnoreCase) &&
+                Path.GetDirectoryName(Path.GetDirectoryName(full)) is {} home && InstalledOne(home))
+            {
+                Commit(prefs with { OneDir=home, OneLaunch=home.Equals(OneRoot(),StringComparison.OrdinalIgnoreCase) ? prefs.OneLaunch : null });
+                return;
+            }
             if (!InstalledDe(full) || string.Equals(Environment.ProcessPath,full,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Esse arquivo não é o programa do Definitive Edition.");
-            Commit(prefs with { DeExe=full });
+            Commit(prefs with { DeExe=full, OneDir="" });
         }
         else
         {
@@ -166,28 +204,30 @@ public sealed class Trilogy
     static string Revision(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     static string GetValue(string text,string key) =>
         Regex.Match(text,@"(?mi)^[ \t]*"+key+@"[ \t]*=[ \t]*([^;\s]+)").Groups[1].Value;
-    string ProfileVersion(byte[] ini)
+    static string ProfileVersion(byte[] ini, Dictionary<string,string>? saved)
     {
-        var launch=CollectionGraphics.LaunchValues(prefs.Xc3Launch);
+        var launch=CollectionGraphics.LaunchValues(saved);
         return Revision(ini)+"."+Revision(JsonSerializer.SerializeToUtf8Bytes(launch));
     }
-    VideoProfile ReadProfile(string path)
+    static VideoProfile ReadProfile(string path, Dictionary<string,string>? saved)
     {
         byte[] bytes=File.ReadAllBytes(path);
         var text = new UTF8Encoding(false,true).GetString(bytes);
         return new(GetValue(text,"window_mode"),GetValue(text,"fps_limit"),GetValue(text,"vsync"),
-            GetValue(text,"low_latency"),GetValue(text,"show_fps"),ProfileVersion(bytes),
-            CollectionGraphics.Read(prefs.Xc3Launch,k=>GetValue(text,k)));
+            GetValue(text,"low_latency"),GetValue(text,"show_fps"),ProfileVersion(bytes,saved),
+            CollectionGraphics.Read(saved,k=>GetValue(text,k)));
     }
-    public void Apply(VideoProfile v)
+    public void Apply(VideoProfile v, string id=Third)
     {
-        var info=Inspect(Third);
-        if (!info.Installed || info.Video==null) throw new InvalidOperationException("Confira o arquivo xenoblade3.ini.");
+        var info=Inspect(id);
+        string stem=id==First ? "xenoblade1" : "xenoblade3";
+        var saved=id==First ? OneSaved() : prefs.Xc3Launch;
+        if (!info.Installed || info.Video==null) throw new InvalidOperationException("Confira o arquivo "+stem+".ini.");
         if (info.Running) throw new InvalidOperationException("Feche o jogo primeiro.");
         if (configVersion!=(File.Exists(file)?Revision(File.ReadAllBytes(file)):null))
             throw new IOException("Os ajustes mudaram fora do launcher. Confira e aplique de novo.");
         if (v.Revision!=info.Video.Revision) throw new InvalidOperationException("Os ajustes mudaram fora do launcher. Confira e aplique de novo.");
-        var path=Path.Combine(info.Folder,"xenoblade3.ini");
+        var path=Path.Combine(info.Folder,stem+".ini");
         if (new FileInfo(path).LinkTarget!=null) throw new IOException("O INI deve ser um arquivo próprio da instalação.");
         var old=File.ReadAllBytes(path);
         var text=new UTF8Encoding(false,true).GetString(old);
@@ -212,20 +252,20 @@ public sealed class Trilogy
         Change("low_latency",v.Latency,before.Latency,"0","1","2");
         Change("show_fps",v.Counter,before.Counter,"0","1");
         var launch=CollectionGraphics.Edit(info.Controls!,before.Graphics!,v.Graphics,Set);
-        if(ProfileVersion(old)!=v.Revision) throw new IOException("Os ajustes mudaram fora do launcher. Confira e aplique de novo.");
+        if(ProfileVersion(old,saved)!=v.Revision) throw new IOException("Os ajustes mudaram fora do launcher. Confira e aplique de novo.");
         var edited=Encoding.UTF8.GetBytes(text);
         bool updateIni=!edited.AsSpan().SequenceEqual(old);
         bool updateLaunch=launch.Any(pair=>pair.Value!=before.Graphics![pair.Key]);
         if(!updateIni&&!updateLaunch)return;
-        if(Inspect(Third).Running)throw new InvalidOperationException("Feche o jogo primeiro.");
+        if(Inspect(id).Running)throw new InvalidOperationException("Feche o jogo primeiro.");
         if(updateIni)
         {
-            Atomic(Path.Combine(Path.GetDirectoryName(file)!,"last-xc3.ini.bak"),old);
+            Atomic(Path.Combine(Path.GetDirectoryName(file)!,id==First ? "last-xc1.ini.bak" : "last-xc3.ini.bak"),old);
             Atomic(path,edited,Revision(old));
         }
         if(updateLaunch)
         {
-            try { Commit(prefs with { Xc3Launch=launch }); }
+            try { Commit(id==First ? prefs with { OneLaunch=launch, OneChosen=true } : prefs with { Xc3Launch=launch }); }
             catch
             {
                 if(updateIni)Atomic(path,old,Revision(edited));
@@ -239,6 +279,7 @@ public sealed class Trilogy
         var info=Inspect(id);
         if (!info.Installed) throw new InvalidOperationException("Localize o jogo primeiro.");
         if (info.Running) throw new InvalidOperationException("O jogo já está aberto.");
+        if (id==First && InstalledOne(info.Folder)) return StartOne(info.Folder);
         if (id==First) return new ProcessStartInfo(prefs.DeExe){WorkingDirectory=info.Folder, UseShellExecute=false};
         string dir=info.Folder;
         string runtime=Path.Combine(dir,"runtime");
@@ -285,6 +326,7 @@ public sealed class Trilogy
             const string maeLean = "5785356CA4C3CB1C475900C1CA9AC0C06105D62D7D41D978AACA298F9F74CD09";
             const string maeBoth = "5221B51AB629B5EE286C716F949DD5FBEF364F53D6B424680A71334DAFF6DACE"; // the one engine for both games, with the generator inside
             const string maeAny = "E12FE8503AAC33EB267D74C7B626B4BB9394013645E096E05B353E85AEE9A257"; // the same source for every processor from 2013 on: what the package takes to other computers
+            const string maeSound = "CE4BF7B1A402778EC70E47CCF8E51D0A02E0D6426A1D6A4ABFE6EFD5A9C70D68"; // the same again, with the sound that no longer runs dry
             const string maeLinux = "0DB282277B4752A532D1CE90CF2242E470E0ECD9906C9B54E394117092D99307"; // the same source, for Linux
             const string maeFigures2 = "5B3B840C2726BFE967A4B3D992A1B28107209AA0BE817073C4D019252966E90B";
             const string maeFigures = "D90C1B58F8F2A2C59D75BCD26DF27519FA30F1F65506C035C684055162C63F47";
@@ -304,7 +346,8 @@ public sealed class Trilogy
             const string maeSmooth = "767D42353DA9301D9FA4974240FBDE33E1F732888987A2BDF80D6EC49E390997";
             const string maeGeometryHdr = "BEF6A68B5C7EF32F9746F646E2F0A5CCBC8DED300DF5FC8206FA7D3FA8350245";
             string buildHash = Convert.ToHexString(SHA256.HashData(game));
-            if (buildHash == maeLinux) buildHash = maeAny; // it does what that one does
+            // Engines from 0.7.0 on say themselves what they are, so that a new one is never taken for a stranger
+            if (buildHash is maeLinux or maeSound || Marked(game)) buildHash = maeAny; // it does what that one does
             // Occlusion and short sun shadows computed from the scene, in place of the game's own. Older builds
             // give these two values another meaning, so they stay off there.
             if (buildHash is (maeLight or maeRays or maeClouds or maeSparks or maeTravel or maeCatalog or maeHidden or maeBanners or maeDynamic or maeFigures or maeFigures2 or maeLean or maeBoth or maeAny) && graphics["contact_light"] == "natural")
@@ -404,16 +447,65 @@ public sealed class Trilogy
         start.Environment["SNX_XC3_FPS_STATS"]="1";
         return start;
     }
-    /// <summary>A copy the launcher has just installed.</summary>
-    public void Adopt(string folder)
+    // Xenoblade 1: what the engine knows how to do for it, and nothing inherited from the launcher's own environment
+    ProcessStartInfo StartOne(string dir)
     {
+        string runtime=Path.Combine(dir,"runtime");
+        var start=new ProcessStartInfo(Path.Combine(runtime,PlatformFiles.One)){WorkingDirectory=runtime,UseShellExecute=false};
+        start.ArgumentList.Add("--game="+Path.Combine(dir,"xenoblade1"));
+        var graphics=CollectionGraphics.LaunchValues(OneSaved());
+        foreach(var key in new[]{"resolution","upscale","dlss_preset"}) start.ArgumentList.Add("--"+key+"="+graphics[key]);
+        foreach(var setting in CollectionGraphics.OriginalLighting) if(!setting.StartsWith("contact_shadows=")) start.ArgumentList.Add("--"+setting);
+        start.ArgumentList.Add("--contact_shadows="+(graphics["contact_light"]=="natural" ? "1" : "0"));
+        start.ArgumentList.Add("--sun_shafts="+(graphics["sun_rays"]=="natural" ? "1" : "0"));
+        foreach(var setting in new[]{"tonemap=native","bloom_mode=native"}) start.ArgumentList.Add("--"+setting);
+        start.ArgumentList.Add("--cloud_quality="+(graphics["clouds"]=="detailed" ? "1" : "0")); // the clouds of the sky, drawn in twice the steps
+        bool present=graphics["discord_presence"]=="1" && Real(Path.Combine(dir,"xenoblade1_data","pc_ui",PlatformFiles.Presence));
+        start.ArgumentList.Add("--discord_presence="+(present ? "1" : "0"));
+        foreach(var key in start.Environment.Keys.Where(k=>k.StartsWith("SNX_",StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
+        if(present) start.Environment["SNX_MARINE_TITLE"]="xc1";
+        start.Environment["SNX_OVERLAY"]="0";
+        start.Environment["SNX_XC3_MAE"]="1";
+        start.Environment["SNX_XC3_GPU_CB"]="live";
+        start.Environment["SNX_XC3_MAE_PR"]="1";
+        if(graphics["upscale"]=="dlss_native") start.Environment["SNX_XC3_LEAF_RESOLVE"]="1"; // steadier edges on leaves and grass, as in Xenoblade 3
+        // the farther scenery comes in files of its own: without them, the game's distances
+        string pack=Path.Combine(runtime,"mae-distance-"+graphics["scene_distance"]+".bin");
+        if(graphics["scene_distance"]!="original" && Real(pack)) start.Environment["SNX_XC1_DISTANCE"]=pack;
+        return start;
+    }
+    public static bool Marked(string engine) { using var f=File.OpenRead(engine); return Marked(f); }
+    // The engine's own word, somewhere in its file
+    static bool Marked(FileStream engine)
+    {
+        ReadOnlySpan<byte> word="SNX-MAE:any1"u8;
+        engine.Position=0;
+        var piece=new byte[1<<20];
+        for(int kept=0,n;(n=engine.Read(piece,kept,piece.Length-kept))>0;)
+        {
+            var have=piece.AsSpan(0,kept+n);
+            if(have.IndexOf(word)>=0) return true;
+            kept=Math.Min(word.Length-1,have.Length);
+            have[^kept..].CopyTo(piece);
+        }
+        return false;
+    }
+    /// <summary>A copy the launcher has just installed.</summary>
+    public void Adopt(string folder, string id=Third)
+    {
+        if (id==First)
+        {
+            if (!InstalledOne(folder)) throw new InvalidOperationException("A instalação terminou, mas faltam arquivos do jogo.");
+            Commit(prefs with { OneDir=folder, OneLaunch=null });
+            return;
+        }
         if (!InstalledXc3(folder)) throw new InvalidOperationException("A instalação terminou, mas faltam arquivos do jogo.");
         Commit(prefs with { Xc3Dir=folder, Xc3Launch=null });
     }
     public Process Start(string id)
     {
-        if (id==Third) CpuCheck.Require();
         var plan=StartInfo(id);
+        if (id==Third || Path.GetFileName(plan.FileName)==PlatformFiles.One) CpuCheck.Require();
         if(id==Third)
         {
             // Match the manual session marker, preserving an existing progress lock byte for byte.

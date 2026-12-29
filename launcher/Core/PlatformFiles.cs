@@ -13,15 +13,16 @@ public static class PlatformFiles
     public static string DlssLibrary => IsLinux ? "libnvidia-ngx-dlss.so" : "nvngx_dlss.dll";
     public static string Zstd => IsLinux ? "libzstd.so.1" : "libzstd.dll";
     public static string Three => IsLinux ? "xenoblade3" : "xenoblade3.exe";
+    public static string One => IsLinux ? "xenoblade1" : "xenoblade1.exe";
+    public static string OneAot => IsLinux ? "xenoblade1_code.so" : "xenoblade1_code.dll";
     public static string ThreeAot => IsLinux ? "xenoblade3_code.so" : "xenoblade3_code.dll";
     /// <summary>What the engine needs beside itself, by path inside its folder. On Linux most of it is built in, and the rest is in lib/.</summary>
     public static string[] EngineLibraries(string folder) => IsLinux
         ? [.. new[] { Zstd }.Where(f => File.Exists(Path.Combine(folder, f))), .. Directory.Exists(Path.Combine(folder, "lib")) ? Directory.EnumerateFiles(Path.Combine(folder, "lib")).Select(f => "lib/" + Path.GetFileName(f)) : []]
         : [.. Directory.EnumerateFiles(folder, "*.dll").Select(f => Path.GetFileName(f)!).Where(f => f.StartsWith("lib", StringComparison.OrdinalIgnoreCase) || f.Equals("zlib1.dll", StringComparison.OrdinalIgnoreCase))];
-    public static bool WholeEngine(string program)
+    public static bool WholeEngine(string program) => File.Exists(program) && WholeLibraries(Path.GetDirectoryName(program)!);
+    public static bool WholeLibraries(string folder)
     {
-        if (!File.Exists(program)) return false;
-        string folder = Path.GetDirectoryName(program)!;
         return File.Exists(Path.Combine(folder, Zstd)) && (IsLinux || File.Exists(Path.Combine(folder, "libLLVM-23.dll")));
     }
     public static StringComparer PathComparer => IsLinux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;

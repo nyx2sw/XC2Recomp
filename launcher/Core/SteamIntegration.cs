@@ -11,7 +11,8 @@ public sealed record SteamAccountInfo(
     string ShortcutsPath,
     string GridDir,
     bool HasShortcut,
-    bool IsSteamRunning
+    bool IsSteamRunning,
+    string[] Games
 );
 
 /// <summary>
@@ -25,6 +26,12 @@ public sealed record SteamAccountInfo(
 public static class SteamIntegration
 {
     public const string ShortcutAppName = "Xenoblade Chronicles 2: PC Edition";
+    /// <summary>One entry in the library for each game, by the name it has there.</summary>
+    public static readonly IReadOnlyDictionary<string, string> GameNames = new Dictionary<string, string>
+    {
+        ["de"] = "Xenoblade Chronicles: PC Edition", ["xc2"] = ShortcutAppName, ["xc3"] = "Xenoblade Chronicles 3: PC Edition"
+    };
+    static string? TestRoot => Environment.GetEnvironmentVariable("XC_STEAM_ROOT"); // a library made for a test, never the person's
     static readonly string[] KnownTargets = [PlatformFiles.Game, PlatformFiles.Launcher];
 
     sealed class Node
@@ -37,6 +44,7 @@ public static class SteamIntegration
 
     public static bool IsSteamRunning()
     {
+        if (TestRoot != null) return false;
         try { return Process.GetProcessesByName("steam").Length > 0; }
         catch { return false; }
     }
@@ -82,7 +90,7 @@ public static class SteamIntegration
 
     public static SteamAccountInfo[] DiscoverAccounts(string? overrideSteamRoot = null)
     {
-        var root = overrideSteamRoot ?? FindSteamRoot();
+        var root = overrideSteamRoot ?? TestRoot ?? FindSteamRoot();
         if (root == null) return Array.Empty<SteamAccountInfo>();
         var userData = Path.Combine(root, "userdata");
         if (!Directory.Exists(userData)) return Array.Empty<SteamAccountInfo>();
@@ -97,9 +105,9 @@ public static class SteamIntegration
             var shortcuts = Path.Combine(cfgDir, "shortcuts.vdf");
             var grid = Path.Combine(cfgDir, "grid");
             var persona = ReadPersonaName(Path.Combine(cfgDir, "localconfig.vdf")) ?? $"Conta Steam {id}";
-            bool has = false;
-            try { if (File.Exists(shortcuts)) has = ContainsOurShortcut(File.ReadAllBytes(shortcuts)); } catch { }
-            list.Add(new SteamAccountInfo(root, id, persona, shortcuts, grid, has, running));
+            string[] games = [];
+            try { if (File.Exists(shortcuts)) { var vdf = File.ReadAllBytes(shortcuts); games = GameNames.Where(g => ContainsOurShortcut(vdf, g.Value)).Select(g => g.Key).ToArray(); } } catch { }
+            list.Add(new SteamAccountInfo(root, id, persona, shortcuts, grid, games.Contains("xc2"), running, games));
         }
         return list.OrderByDescending(a => File.Exists(a.ShortcutsPath) ? File.GetLastWriteTimeUtc(a.ShortcutsPath) : DateTime.MinValue).ToArray();
     }
@@ -120,7 +128,8 @@ public static class SteamIntegration
 
     public static (uint AppId, int ArtCopied) AddOrUpdateShortcut(
         string shortcutsPath, string gridDir, string targetExePath, string startDir,
-        string? iconPath, string? visualKitDir, string launchOptions = "", bool ignoreRunningCheck = false)
+        string? iconPath, string? visualKitDir, string launchOptions = "", bool ignoreRunningCheck = false,
+        string appName = ShortcutAppName, IReadOnlyDictionary<string, string>? pictures = null)
     {
         if (!ignoreRunningCheck && IsSteamRunning())
             throw new InvalidOperationException("Feche a Steam primeiro. A Steam sobrescreve shortcuts.vdf ao encerrar.");
@@ -129,9 +138,9 @@ public static class SteamIntegration
         var existing = File.Exists(shortcutsPath) ? File.ReadAllBytes(shortcutsPath) : null;
         var quotedExe = $"\"{targetExePath}\"";
         var quotedStart = $"\"{startDir}\"";
-        uint appId = ComputeShortcutAppId(quotedExe, ShortcutAppName);
+        uint appId = ComputeShortcutAppId(quotedExe, appName);
 
-        var updated = UpsertShortcutVdf(existing, appId, ShortcutAppName, quotedExe, quotedStart, iconPath ?? "", launchOptions);
+        var updated = UpsertShortcutVdf(existing, appId, appName, quotedExe, quotedStart, iconPath ?? "", launchOptions);
 
         // Safety backups before atomic replace
         if (existing != null)
@@ -171,20 +180,30 @@ public static class SteamIntegration
             }
         }
 
+        foreach (var (suffix, src) in pictures ?? new Dictionary<string, string>())
+        {
+            if (!File.Exists(src)) continue;
+            Directory.CreateDirectory(gridDir);
+            string dst = Path.Combine(gridDir, $"{appId}{suffix}"), dstTmp = dst + $".tmp.{Environment.ProcessId}";
+            File.Copy(src, dstTmp, overwrite: true);
+            File.Move(dstTmp, dst, overwrite: true);
+            artCopied++;
+        }
+
         LauncherLog.Write($"steam: added shortcut appId={appId} art={artCopied} to {shortcutsPath}");
         return (appId, artCopied);
     }
 
-    public static bool RemoveShortcut(string shortcutsPath, bool ignoreRunningCheck = false)
+    public static bool RemoveShortcut(string shortcutsPath, bool ignoreRunningCheck = false, string appName = ShortcutAppName)
     {
         if (!ignoreRunningCheck && IsSteamRunning())
             throw new InvalidOperationException("Feche a Steam primeiro antes de remover o atalho.");
         if (!File.Exists(shortcutsPath)) return false;
 
         var existing = File.ReadAllBytes(shortcutsPath);
-        if (!ContainsOurShortcut(existing)) return false;
+        if (!ContainsOurShortcut(existing, appName)) return false;
 
-        var updated = RemoveShortcutVdf(existing);
+        var updated = RemoveShortcutVdf(existing, appName);
         File.WriteAllBytes(shortcutsPath + ".xc2-backup", existing);
         var tmp = shortcutsPath + $".tmp.{Environment.ProcessId}";
         File.WriteAllBytes(tmp, updated);
@@ -195,11 +214,11 @@ public static class SteamIntegration
 
     // ==================== Binary VDF parser & writer ====================
 
-    public static bool ContainsOurShortcut(byte[] vdf)
+    public static bool ContainsOurShortcut(byte[] vdf, string appName = ShortcutAppName)
     {
         if (vdf.Length == 0) return false;
         var entries = ParseShortcutEntries(vdf);
-        return entries.Any(e => IsOurEntry(vdf, e));
+        return entries.Any(e => IsOurEntry(vdf, e, appName));
     }
 
     public static byte[] UpsertShortcutVdf(
@@ -212,7 +231,7 @@ public static class SteamIntegration
             var entries = ParseShortcutEntries(existing);
             foreach (var entry in entries)
             {
-                if (!IsOurEntry(existing, entry))
+                if (!IsOurEntry(existing, entry, appName))
                 {
                     // Copy raw inner map bytes (everything inside entry between Value and End-1)
                     int bodyLen = entry.End - 1 - entry.Value;
@@ -250,13 +269,13 @@ public static class SteamIntegration
         return BuildRootVdf(keptRawEntries);
     }
 
-    public static byte[] RemoveShortcutVdf(byte[] existing)
+    public static byte[] RemoveShortcutVdf(byte[] existing, string appName = ShortcutAppName)
     {
         var entries = ParseShortcutEntries(existing);
         var kept = new List<byte[]>();
         foreach (var entry in entries)
         {
-            if (IsOurEntry(existing, entry)) continue;
+            if (IsOurEntry(existing, entry, appName)) continue;
             int bodyLen = entry.End - 1 - entry.Value;
             var rawBody = new byte[bodyLen];
             Buffer.BlockCopy(existing, entry.Value, rawBody, 0, bodyLen);
@@ -325,7 +344,8 @@ public static class SteamIntegration
         }
     }
 
-    static bool IsOurEntry(byte[] b, Node entry)
+    // Xenoblade 2 by any name an older launcher gave it; the other two by the only one they have had
+    static bool IsOurEntry(byte[] b, Node entry, string appName)
     {
         if (entry.Type != 0 || entry.Children == null) return false;
         foreach (var c in entry.Children)
@@ -333,7 +353,7 @@ public static class SteamIntegration
             if (c.Type != 1) continue;
             var val = Encoding.UTF8.GetString(b, c.Value, c.End - 1 - c.Value);
             if (c.Name.Equals("AppName", StringComparison.OrdinalIgnoreCase) &&
-                val.Contains("Xenoblade Chronicles 2", StringComparison.OrdinalIgnoreCase))
+                (appName == ShortcutAppName ? val.Contains("Xenoblade Chronicles 2", StringComparison.OrdinalIgnoreCase) : val.Equals(appName, StringComparison.OrdinalIgnoreCase)))
                 return true;
             if (c.Name.Equals("Exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -386,7 +406,8 @@ public static class SteamIntegration
         return null;
     }
 
-    public static string CreateDesktopShortcut(string launcherExePath, string? iconPath)
+    /// <summary>options: --play and the game, so that the shortcut opens it at once.</summary>
+    public static string CreateDesktopShortcut(string launcherExePath, string? iconPath, string appName = "Xenoblade Chronicles 2 PC Edition", string options = "")
     {
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (OperatingSystem.IsLinux())
@@ -406,7 +427,7 @@ public static class SteamIntegration
             File.Move(next, entry, overwrite: true);
             return entry;
         }
-        var lnk = Path.Combine(desktop, "Xenoblade Chronicles 2 PC Edition.lnk");
+        var lnk = Path.Combine(desktop, appName.Replace(":", "") + ".lnk");
         var ico = (!string.IsNullOrEmpty(iconPath) && File.Exists(iconPath)) ? iconPath : launcherExePath;
         var wd = Path.GetDirectoryName(launcherExePath) ?? "";
 
@@ -414,7 +435,7 @@ public static class SteamIntegration
                  $"$s.TargetPath='{launcherExePath.Replace("'", "''")}';" +
                  $"$s.WorkingDirectory='{wd.Replace("'", "''")}';" +
                  $"$s.IconLocation='{ico.Replace("'", "''")},0';" +
-                 $"$s.Description='Xenoblade Chronicles 2: PC Edition';" +
+                 $"$s.Arguments='{options.Replace("'", "''")}';$s.Description='{appName.Replace("'", "''")}';" +
                  $"$s.Save()";
         using var p = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -Command \"{ps}\"")
         {

@@ -80,11 +80,12 @@ vec3 world(int i,vec2 p,float k){
     vec4 f=brush(p,vec2(mid,R.y*.872),R.x*.205,50.*k,w*(1.-hm));col=mix(col,f.rgb,f.a);}
   if(i==0){vec2 z=(p-vec2(mid,R.y*.868))/k;float rr=length(z),an=atan(z.y,z.x);float seg=smoothstep(.02,.06,abs(fract(an/6.2832*6.+t*.02)-.5)-.04);float ln=smoothstep(1.4,.2,abs(rr-104.))*seg+smoothstep(1.,.1,abs(rr-112.))*.5+smoothstep(3.,0.,abs(rr-122.))*step(.86,fract(an/6.2832*48.-t*.03))*.6;col+=vec3(.55,.93,1.)*ln*w*.55*smoothstep(150.,40.,abs(z.y)+20.);
     float mo=sparks(q,74.,.18,21.)+sparks(q,120.,.12,4.);col+=vec3(.7,1.,.95)*mo*w*.5;}
-  // behind a page of its menus: Alrest's own blue with the art showing through it, and the night of Aionios
+  // behind a page of its menus: Alrest's own blue with the art showing through it, the dimmed field of Bionis, and the night of Aionios
   if(page>0.&&hm>0.){float g=lum(col).r;vec3 b;
     if(i==1){b=mix(vec3(.05,.12,.37),mix(vec3(.09,.25,.56),vec3(.17,.40,.81),smoothstep(.40,.80,y)),smoothstep(0.,.42,y));b=mix(b,vec3(.36,.58,.90),smoothstep(.78,1.,y));vec3 so=g<.5?b-(1.-2.*g)*b*(1.-b):b+(2.*g-1.)*(sqrt(b)-b);b=mix(b,so,.75);
       vec2 z=abs(fract(q/124.)-.5);b+=smoothstep(.009,.003,abs(z.x+z.y-.5))*.05;}
-    else b=mix(mix(vec3(g),col,.75)*.46,mix(vec3(.024,.024,.125),vec3(.040,.040,.22),y)*(i==0?vec3(.6,2.,1.):vec3(1.)),.76);
+    else if(i==0)b=mix(vec3(g),col,.72)*mix(vec3(.50,.49,.46),vec3(.34,.33,.31),smoothstep(.55,1.,y)); // Bionis stays in sight behind its brown menus, only dimmer
+    else b=mix(mix(vec3(g),col,.75)*.46,mix(vec3(.024,.024,.125),vec3(.040,.040,.22),y),.76);
     col=mix(col,b,page*hm);}
   return col;}
 void main(){

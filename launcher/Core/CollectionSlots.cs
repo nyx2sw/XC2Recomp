@@ -10,6 +10,29 @@ public static class CollectionSlots
 {
     static readonly Regex Slot = new(@"^(?:00a|\d\d)$",RegexOptions.CultureInvariant);
 
+    // Xenoblade 1 keeps its files as the third does, with the same 320x180 picture: bfsgame of the campaign, bfsmeria of
+    // Future Connected. Here a slot of the second carries an m before it.
+    static readonly Regex OneSlot = new(@"^m?(?:00a|\d\d)$",RegexOptions.CultureInvariant);
+    static string OneFile(string id) => id[0]=='m' ? "bfsmeria"+id[1..] : "bfsgame"+id;
+    public static SlotView[] ScanOne(string folder)
+    {
+        if (string.IsNullOrEmpty(folder)) return [];
+        string root=Path.Combine(folder,"xenoblade1_data","save","user");
+        try
+        {
+            if(!Directory.Exists(root))return [];
+            return new DirectoryInfo(root).EnumerateFiles("bfs*.sav")
+                .Select(p=>(File:p,Id:p.Name.StartsWith("bfsmeria",StringComparison.Ordinal) ? "m"+p.Name[8..^4] : p.Name.StartsWith("bfsgame",StringComparison.Ordinal) ? p.Name[7..^4] : ""))
+                .Where(p=>p.File.Length>0 && OneSlot.IsMatch(p.Id)).OrderByDescending(p=>p.File.LastWriteTimeUtc)
+                .Select(p=>new SlotView(p.Id,p.File.LastWriteTime.ToString(Lang.DateTime, Lang.Culture),p.File.LastWriteTimeUtc.Ticks.ToString(),PixelsOne(folder,p.Id)!=null)).ToArray();
+        }
+        catch(IOException){return [];}
+        catch(UnauthorizedAccessException){return [];}
+    }
+    static byte[]? PixelsOne(string folder,string id) => string.IsNullOrEmpty(folder)||!OneSlot.IsMatch(id) ? null :
+        Picture(Path.Combine(folder,"xenoblade1_data","save","user",OneFile(id)+".tmb"));
+    public static (byte[] Data,string Mime)? PreviewOne(string folder,string id) => PixelsOne(folder,id) is {} src ? Bitmap(src) : null;
+
     public static SlotView[] Scan(string folder)
     {
         if (string.IsNullOrEmpty(folder)) return [];
@@ -30,7 +53,10 @@ public static class CollectionSlots
     static byte[]? Pixels(string folder,string id)
     {
         if(string.IsNullOrEmpty(folder)||!Slot.IsMatch(id))return null;
-        string file=Path.Combine(folder,"xenoblade3_data","save","user","bf3game"+id+".tmb");
+        return Picture(Path.Combine(folder,"xenoblade3_data","save","user","bf3game"+id+".tmb"));
+    }
+    static byte[]? Picture(string file)
+    {
         var f=new FileInfo(file);
         if (!f.Exists || f.LinkTarget!=null || f.Length!=320*180*3)return null;
         byte[] src=File.ReadAllBytes(file);
@@ -41,8 +67,10 @@ public static class CollectionSlots
 
     public static (byte[] Data,string Mime)? Preview(string folder,string id)
     {
-        var src=Pixels(folder,id);
-        if(src==null)return null;
+        return Pixels(folder,id) is {} src ? Bitmap(src) : null;
+    }
+    static (byte[] Data,string Mime) Bitmap(byte[] src)
+    {
         // 320 RGB pixels per row, already DWORD-aligned. Negative height keeps row order.
         byte[] bmp=new byte[src.Length+54];
         void field(int offset,int value)=>BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(offset),value);

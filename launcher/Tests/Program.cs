@@ -161,6 +161,25 @@ try
         finally { try { Directory.Delete(folder, true); } catch { } }
     });
 
+    Check("GameAudioThree reads the music of Xenoblade 1 too", () =>
+    {
+        const string folder = "E:/Xenoblade 3/XC1-PC/jogo";
+        if (!File.Exists(folder + "/xenoblade1_data/addons/0100ff500e34b001.romfs")) return;
+        var cache = Path.Combine(Path.GetTempPath(), "xc1_music_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var first = new GameAudioThree(cache, one: true);
+            if (first.List(folder).Length != 4 || first.GetOgg(folder, "title") != null) throw new Exception("tracks missing");
+            foreach (var t in first.List(folder))
+            {
+                var ogg = first.GetOgg(folder, t.Id)!.Value.Data;
+                if (ogg.Length < 5 << 20 || ogg[0] != 'O' || ogg[3] != 'S') throw new Exception(t.Title);
+                if (Environment.GetEnvironmentVariable("XC3_MUSIC_OUT") is { Length: > 0 } to) { Directory.CreateDirectory(to); File.WriteAllBytes(Path.Combine(to, "one_" + t.Id + ".ogg"), ogg); }
+            }
+        }
+        finally { try { Directory.Delete(cache, true); } catch { } }
+    });
+
     Check("GameAudioThree reads the music of Xenoblade 3 from the player's own copy", () =>
     {
         const string folder = "E:/Xenoblade 3/XC3-PC/lab60";
@@ -1637,6 +1656,59 @@ try
         }
         finally { File.WriteAllBytes(prefsFile,old); }
     });
+    Check("Xenoblade 1 on the shared engine: found, set, started, and a program of another kind still accepted",()=>
+    {
+        var room=Path.Combine(Path.GetTempPath(),"xc1-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            var game=Path.Combine(room,"games","XC1");
+            foreach(var f in new[]{"runtime/"+PlatformFiles.One,PlatformFiles.OneAot,"xenoblade1.abi","xenoblade1_data/exefs/main","xenoblade1_data/addons/0100ff500e34b001.romfs","runtime/mae-distance-long.bin","runtime/"+PlatformFiles.DlssBridge,"runtime/"+PlatformFiles.DlssLibrary})
+            { var at=Path.Combine(game,f);Directory.CreateDirectory(Path.GetDirectoryName(at)!);File.WriteAllText(at,"x"); }
+            var ini=Path.Combine(game,"xenoblade1.ini");
+            File.WriteAllText(ini,"[Display]\nwindow_mode=borderless ; kept\nfullscreen=1\noutput_resolution=desktop\n[Graphics]\nvsync=1\nlow_latency=1\nupscale_sharpness=0.1\nupscale_mip_bias=auto\nanisotropy=16\nhdr=0\nhdr_peak_nits=1000\nhdr_paper_white=203\n[Performance]\nfps_limit=120\nvi_refresh=120\nshow_fps=0\n");
+            var data=Path.Combine(room,"data");Directory.CreateDirectory(data);
+            var tri=new Trilogy(room,data);var one=tri.Inspect("de");
+            var apart=Path.Combine(room,"apart");Directory.CreateDirectory(apart);
+            File.WriteAllText(Path.Combine(apart,"collection.json"),System.Text.Json.JsonSerializer.Serialize(new{xc3Dir=Path.Combine(room,"games","XC3")}));
+            Assert(new Trilogy(Path.Combine(room,"elsewhere"),apart).Inspect("de").Folder==game,"found beside the third");
+            Assert(one.Installed&&one.Folder==game&&one.Video?.Fps=="120"&&!tri.Inspect("xc3").Installed,"found");
+            foreach(var key in new[]{"hidden_scenery","dynamic_resolution","tonemap","bloom_mode","tonemap"}) Assert(one.Controls!.Choices[key].Length==0,key+" is not its own");
+            Assert(one.Controls!.Choices["scene_distance"].SequenceEqual(["original","long"]),"distances there are");
+            Assert(one.Video!.Graphics!["scene_distance"]=="long"&&tri.StartInfo("de").Environment["SNX_XC1_DISTANCE"]==Path.Combine(game,"runtime","mae-distance-long.bin"),"the farthest scenery first");
+            tri.Apply(one.Video! with {Fps="60",Graphics=new(){["scene_distance"]="long",["upscale"]="dlss_native",["resolution"]="1.875"}},"de");
+            var now=tri.Inspect("de").Video!;
+            Assert(now.Fps=="60"&&now.Graphics!["scene_distance"]=="long"&&File.ReadAllText(ini).Contains("window_mode=borderless ; kept")&&File.ReadAllText(ini).Contains("vi_refresh=60"),"kept");
+            Reject<ArgumentException>(()=>tri.Apply(now with {Graphics=new(){["tonemap"]="agx"}},"de"));
+            Assert(tri.StartInfo("de").ArgumentList is var lit&&lit.Contains("--sun_shafts=1")&&lit.Contains("--contact_shadows=1")&&lit.Count(x=>x.StartsWith("--contact_shadows="))==1&&lit.Contains("--cloud_quality=1")&&lit.Contains("--discord_presence=0"),"lights on");
+            tri.Apply(now with {Graphics=new(){["sun_rays"]="original",["contact_light"]="original"}},"de");
+            var card=Path.Combine(game,"xenoblade1_data","pc_ui",PlatformFiles.Presence);Directory.CreateDirectory(Path.GetDirectoryName(card)!);File.WriteAllText(card,"x");
+            bool Shown(Trilogy x)=>x.StartInfo("de").ArgumentList.Contains("--discord_presence=1")&&x.StartInfo("de").Environment.TryGetValue("SNX_MARINE_TITLE",out var m)&&m=="xc1";
+            var early=Path.Combine(room,"early");Directory.CreateDirectory(early);
+            File.WriteAllText(Path.Combine(early,"collection.json"),System.Text.Json.JsonSerializer.Serialize(new{oneDir=game,oneLaunch=new Dictionary<string,string>{["upscale"]="dlss_native",["resolution"]="1.875",["discord_presence"]="0"}}));
+            var was=new Trilogy(room,early);Assert(Shown(was)&&was.Inspect("de").Video!.Graphics!["discord_presence"]=="1"&&was.StartInfo("de").ArgumentList.Contains("--resolution=1.875"),"Discord from an older launcher");
+            was.Apply(was.Inspect("de").Video! with {Graphics=new(){["discord_presence"]="0"}},"de");Assert(!Shown(was)&&!Shown(new Trilogy(room,early))&&new Trilogy(room,early).Inspect("de").Video!.Graphics!["discord_presence"]=="0","Discord off stays off");
+            was.Apply(was.Inspect("de").Video! with {Graphics=new(){["scene_distance"]="original"}},"de");Assert(!new Trilogy(room,early).StartInfo("de").Environment.ContainsKey("SNX_XC1_DISTANCE")&&new Trilogy(room,early).StartInfo("de").Environment["SNX_XC3_LEAF_RESOLVE"]=="1","the choice of distance is kept");
+            Environment.SetEnvironmentVariable("SNX_XC1_FPS","0");
+            var plan=tri.StartInfo("de");Environment.SetEnvironmentVariable("SNX_XC1_FPS",null);
+            Assert(plan.ArgumentList[0]=="--game="+Path.Combine(game,"xenoblade1")&&plan.ArgumentList.Contains("--upscale=dlss_native")&&plan.ArgumentList.Contains("--resolution=1.875")&&plan.ArgumentList.Contains("--sun_shafts=0")&&plan.ArgumentList.Contains("--contact_shadows=0"),"argv");
+            Assert(plan.Environment["SNX_XC1_DISTANCE"]==Path.Combine(game,"runtime","mae-distance-long.bin")&&plan.Environment["SNX_XC3_GPU_CB"]=="live"&&!plan.Environment.ContainsKey("SNX_XC1_FPS"),"environment");
+            var from=Path.Combine(room,"mine");Directory.CreateDirectory(from);var here=Path.Combine(game,"xenoblade1_data","save","user");Directory.CreateDirectory(here);
+            foreach(var f in new[]{"bfsgame00a.sav","bfsgame01.sav","bfsmeria00.sav","bfssystem.sav","bfsgame01.tmb","notes.txt"}) File.WriteAllBytes(Path.Combine(from,f),f.EndsWith(".tmb") ? Enumerable.Repeat((byte)9,172800).ToArray() : [1,2]);
+            File.WriteAllText(Path.Combine(here,"bfsgame02.sav"),"old");
+            Assert(ThreeSaves.Import(game,from,true)==3&&!File.Exists(Path.Combine(here,"bfsgame02.sav"))&&!File.Exists(Path.Combine(here,"notes.txt"))&&Directory.GetFiles(Path.Combine(game,"xenoblade1_data","save"),"bfsgame02.sav",SearchOption.AllDirectories).Length==1,"saves brought, the old ones kept");
+            var slots=CollectionSlots.ScanOne(game);
+            Assert(slots.Select(x=>x.Slot).Order().SequenceEqual(new[]{"00a","01","m00"}.Order())&&slots.Single(x=>x.HasImage).Slot=="01"&&CollectionSlots.PreviewOne(game,"01")!=null&&CollectionSlots.PreviewOne(game,"../01")==null,"slots");
+            Reject<ArgumentException>(()=>tri.ChooseText("pt-br","2","de"));
+            File.WriteAllText(Path.Combine(game,"runtime","xc1-ptbr.bin"),"x");
+            Assert(tri.Inspect("de").Texts!.SequenceEqual(["pt-br","off"]),"Portuguese there");
+            tri.ChooseText("pt-br","2","de");Assert(tri.Inspect("de").Text=="pt-br","Portuguese on");
+            tri.ChooseText("off","2","de");Assert(tri.Inspect("de").Text=="off","Portuguese off");
+            var other=Path.Combine(room,PlatformFiles.IsLinux?"dolphin":"dolphin.exe");File.WriteAllText(other,"x");
+            tri.Locate("de",other);Assert(tri.Inspect("de").Folder==room&&tri.Inspect("de").Video==null&&tri.StartInfo("de").FileName==other,"another program");
+            tri.Locate("de",Path.Combine(game,"runtime",PlatformFiles.One));Assert(tri.Inspect("de").Folder==game&&tri.Inspect("de").Video!.Fps=="60","back");
+        }
+        finally { Directory.Delete(room,true); }
+    });
     Check("Marine Rich Presence survives reopen and respects opt-out, graphics reset and missing module",()=>
     {
         const string key="discord_presence";
@@ -1722,6 +1794,79 @@ try
             ("ssr","1\nfoo=1"),("arbitrary","1"),("upscale","dlss_quality --game=bad")})
             Reject<ArgumentException>(()=>tri.Apply(v with {Counter="0", Graphics=new(){["gtao"]="1",[pair.Item1]=pair.Item2}}));
         Assert(File.ReadAllText(cfgPath)==old && prefsBefore==File.ReadAllText(prefsFile),"invalid input changed files");
+    });
+
+    Check("Effects are prepared once for each engine and card, and a failure does not ask again", () =>
+    {
+        string game=Path.Combine(tempRoot,"effects-game"); Directory.CreateDirectory(game);
+        string engine=Path.Combine(game,OperatingSystem.IsWindows() ? "cmd.exe" : "true");
+        File.Copy(OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory,"cmd.exe") : "/bin/true",engine,true);
+        Assert(EffectPreparer.Needed(game,engine),"never prepared");
+        int listed=0; double last=0;
+        var plan=new System.Diagnostics.ProcessStartInfo(engine){WorkingDirectory=game,UseShellExecute=false,Arguments="/c echo prepare 5 10"};
+        EffectPreparer.Run(game,plan,false,(say,_)=>{listed++;say(100);return Task.CompletedTask;},p=>last=p,CancellationToken.None).GetAwaiter().GetResult();
+        Assert(listed==1 && last==100,"list and end");
+        Assert(!EffectPreparer.Needed(game,engine),"asked again");
+        File.SetLastWriteTimeUtc(engine,DateTime.UtcNow.AddMinutes(3));
+        Assert(EffectPreparer.Needed(game,engine),"another engine");
+        EffectPreparer.Run(game,plan,false,(_,_)=>throw new IOException("no"),_=>{},CancellationToken.None).GetAwaiter().GetResult();
+        Assert(!EffectPreparer.Needed(game,engine),"a failure asks again");
+        using var stop=new CancellationTokenSource(); stop.Cancel(); File.SetLastWriteTimeUtc(engine,DateTime.UtcNow.AddMinutes(6));
+        Reject<OperationCanceledException>(()=>EffectPreparer.Run(game,plan,true,(_,_)=>Task.CompletedTask,_=>{},stop.Token).GetAwaiter().GetResult());
+        Assert(EffectPreparer.Needed(game,engine),"stopped counts as done");
+    });
+    Check("Each game has its own place in the Steam library", () =>
+    {
+        string root=Path.Combine(tempRoot,"steam-three"), config=Path.Combine(root,"userdata","77","config"), list=Path.Combine(config,"shortcuts.vdf"), picture=Path.Combine(tempRoot,"cover.png");
+        Directory.CreateDirectory(config); File.WriteAllBytes(picture,[1,2,3]);
+        File.WriteAllBytes(list,SteamIntegration.UpsertShortcutVdf(null,5u,"Another Game","\"C:/a.exe\"","\"C:/\"","",""));
+        var ids=new HashSet<uint>();
+        foreach(var (id,name) in SteamIntegration.GameNames)
+            ids.Add(SteamIntegration.AddOrUpdateShortcut(list,Path.Combine(config,"grid"),"C:/X/Launcher.exe","C:/X",null,null,"--play "+id,ignoreRunningCheck:true,appName:name,pictures:new Dictionary<string,string>{["p.png"]=picture}).AppId);
+        Assert(ids.Count==3 && ids.All(i=>File.Exists(Path.Combine(config,"grid",i+"p.png"))),"one each, with its picture");
+        Assert(SteamIntegration.DiscoverAccounts(root).Single().Games.Length==3,"the three are seen");
+        SteamIntegration.RemoveShortcut(list,ignoreRunningCheck:true,appName:SteamIntegration.GameNames["xc3"]);
+        Assert(SteamIntegration.DiscoverAccounts(root).Single().Games.SequenceEqual(["de","xc2"]),"only one leaves");
+        Assert(SteamIntegration.ContainsOurShortcut(File.ReadAllBytes(list),"Another Game"),"the person's own stays");
+    });
+    Check("The copy of the engine beside Xenoblade 3 shows its cover and still is the same engine", () =>
+    {
+        string? any=Environment.GetEnvironmentVariable("MAEANY_TEST_EXE");
+        if(!OperatingSystem.IsWindows() || any==null) return;
+        string copy=Path.Combine(tempRoot,"xenoblade3-icon.exe"); File.Copy(any,copy,true);
+        Assert(IconSwap.PutFirst(copy,103),"not put"); Assert(Trilogy.Marked(copy),"mark lost"); Assert(!IconSwap.PutFirst(copy,999),"an icon that is not there");
+    });
+    Check("A list of effects that is not whole is made again", () =>
+    {
+        string game=Path.Combine(tempRoot,"effects-list"), file=XC3.Core.EffectCatalog.FileIn(game,true);
+        Assert(!XC3.Core.EffectCatalog.Ready(game,true),"absent");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllBytes(file,new byte[4096]);
+        Assert(!XC3.Core.EffectCatalog.Ready(game,true),"empty");
+        string odd=Path.Combine(tempRoot,"odd.romfs"); var noise=new byte[3<<20]; new Random(5).NextBytes(noise); File.WriteAllBytes(odd,noise);
+        Reject<InvalidDataException>(()=>XC3.Core.EffectCatalog.Build(odd,file,null,null,CancellationToken.None));
+        Assert(!File.Exists(file+".part"),"left a piece behind");
+    });
+    Check("An installed game gets a newer engine, never an older one", () =>
+    {
+        string own=Path.Combine(tempRoot,"engine-own"), game=Path.Combine(tempRoot,"engine-game"); Directory.CreateDirectory(own);
+        void Put(string f,string text){Directory.CreateDirectory(Path.GetDirectoryName(f)!);File.WriteAllText(f,text);}
+        foreach(var f in new[]{PlatformFiles.Zstd,"libLLVM-23.dll","xenoblade1.hints"}) Put(Path.Combine(own,f),f);
+        Put(Path.Combine(own,PlatformFiles.One),"new SNX-MAE:any1 engine"); Put(Path.Combine(own,"engine.version"),"103");
+        foreach(var f in new[]{"xenoblade1.ini",PlatformFiles.OneAot,"xenoblade1.abi","xenoblade1_data/exefs/main","xenoblade1_data/addons/0100ff500e34b001.romfs"}) Put(Path.Combine(game,f),"game");
+        string engine=Path.Combine(game,"runtime",PlatformFiles.One); Put(engine,"old");
+        string? before=Environment.GetEnvironmentVariable("XC1_RUNTIME_DIR"); Environment.SetEnvironmentVariable("XC1_RUNTIME_DIR",own);
+        try
+        {
+            var setup=new ThreeSetup(Path.Combine(tempRoot,"engine-root"),()=>"en",one:true);
+            Assert(setup.Refresh(game) && File.ReadAllText(engine).StartsWith("new"),"not replaced");
+            Assert(File.ReadAllText(Path.Combine(game,"xenoblade1.ini"))=="game","settings touched");
+            Assert(!setup.Refresh(game),"replaced twice");
+            Put(Path.Combine(game,"runtime","engine.version"),"104"); Put(engine,"newer");
+            Assert(!setup.Refresh(game) && File.ReadAllText(engine)=="newer","went back");
+            Put(Path.Combine(game,"runtime","engine.version"),"1"); Put(Path.Combine(own,PlatformFiles.One),"a stranger");
+            Assert(!setup.Refresh(game) && File.ReadAllText(engine)=="newer","took a stranger");
+        }
+        finally { Environment.SetEnvironmentVariable("XC1_RUNTIME_DIR",before); }
     });
 
 }

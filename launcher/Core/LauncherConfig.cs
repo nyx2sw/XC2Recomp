@@ -14,6 +14,7 @@ public sealed class LauncherConfig
     public bool MusicEnabled { get; set; } = true;
     public string MusicTrack { get; set; } = "m01";    // m01 | m90 | m02 | m103
     public string MusicTrackThree { get; set; } = "title"; // title | future | yzana | maktha
+    public string MusicTrackOne { get; set; } = "theme"; // theme | colony9 | gaur | shoulder
     public string? SetupThreeFile { get; set; }        // an installation of Xenoblade 3 not finished yet, to go on with
     public string? SetupThreeTarget { get; set; }
     public int CustomXc2Fps { get; set; } = 120;       // 60 | 90 | 120 | 144 | 165 | 240

@@ -1,0 +1,6 @@
+#define ART_XC1 "https://assets.nintendo.com/image/upload/c_fill,g_center,h_512,w_512,f_jpg/store/software/switch/70010000029711/d55f4d73ad88beed1ea061aaaacbe772e40f46b598db513f3f85369d3455aa82"
+#define ART_FC "https://www.nintendo.com/jp/switch/aubqa/assets/images/extra-story/mv.jpg"
+#define ART_XC2 "https://assets.nintendo.com/image/upload/c_fill,g_center,h_512,w_512,f_jpg/store/software/switch/70010000000707/4cd12c9f2233dc671d0ac2bc208f8551d1d0b62c956d6d477585bb42c1ef09ea"
+#define ART_TORNA "https://assets.nintendo.com/image/upload/c_fill,g_center,h_512,w_512,f_jpg/store/software/switch/70010000014081/c2873a687f65c4af6ee516438727250679b892f646ea24a44b50b41e2e229db4"
+#define ART_XC3 "https://assets.nintendo.com/image/upload/c_fill,g_center,h_512,w_512,f_jpg/store/software/switch/70010000053336/e933b48650b33b355e9cf2583da5c94b77180e40fb02d050041083dd62f4df39"
+#define ART_FR "https://www.nintendo.com/jp/switch/az3ha/extra-story/img/img_mv.png"

@@ -58,7 +58,7 @@ public sealed partial class Backend
         artwork = new GameArtwork(install.RomfsDir, LauncherPaths.MediaCacheDir);
 
         BindContentProviders();
-        host.Closing += () => setupMaker?.Cancel();
+        host.Closing += () => { setupMaker?.Cancel(); StopPreparing(skip:false); };
         runner.Exited += OnGameExited;
     }
 
@@ -68,6 +68,7 @@ public sealed partial class Backend
         content.ArtProvider = k => { Housekeeping.Soon(); return artwork.GetArtPng(k); };
         content.IconProvider = n => { Housekeeping.Soon(); return artwork.GetIconPng(n); };
         content.BgmProvider = id => { Housekeeping.Soon(); return audio.GetBgmOgg(id); };
+        content.BgmOneProvider = id => { Housekeeping.Soon(); return audioOne.GetOgg(content.PreviewFolderOne ?? "", id); };
         content.BgmThreeProvider = id => { Housekeeping.Soon(); return audioThree.GetOgg(content.PreviewFolder ?? "", id); };
         content.SfxProvider = id => { Housekeeping.Soon(); return audio.GetSfxWav(id); };
         Housekeeping.Release = () => artwork.Release();
@@ -250,6 +251,10 @@ public sealed partial class Backend
 
             case "play":
                 LaunchGame();
+                break;
+
+            case "prepare.skip":
+                StopPreparing(skip: true);
                 break;
 
             case "game.focus":
@@ -524,9 +529,15 @@ public sealed partial class Backend
         }
     }
 
-    void LaunchGame()
+    void LaunchGame(bool prepared = false)
     {
-        if(Host.ILauncherHost.PreviewMode)
+        if (!prepared && PreparingTitle is { } doing)
+        {
+            if (doing != "xc2") throw new InvalidOperationException("Espere a operação atual terminar.");
+            Prepare("xc2", play: true);
+            return;
+        }
+        if(Host.ILauncherHost.PreviewMode && !string.Equals(Environment.GetEnvironmentVariable("XC3_LAUNCHER_QA"), install.InstallDir.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)) // a test, and only of the copy it names
             throw new InvalidOperationException("Indisponível na prévia.");
         lock (libraryLock)
         {
@@ -547,6 +558,7 @@ public sealed partial class Backend
         catch (Exception ex) { LauncherLog.Write($"runtime-sync pre-launch warning: {ex.Message}"); }
 
         GameRunner.SyncPresetToIni(install, config, hardware);
+        if (!prepared && Prepare("xc2", play: true)) return;
         var plan = GameRunner.BuildPlan(install, config, hardware);
         activeLaunchProfile = plan.ProfileSummary;
         playingSince = DateTime.Now;
@@ -584,6 +596,7 @@ public sealed partial class Backend
         PushSaves();
         PushLogs();
         Send(new JsonObject { ["t"] = "go", ["s"] = "home" });
+        if (LeaveAfterGame()) return;
         host.Activate();
         if (exitCode == 0)
             Toast($"Você jogou por {(int)elapsed.TotalHours}h{elapsed.Minutes:00}.");
@@ -1010,10 +1023,10 @@ public sealed partial class Backend
             ? Path.Combine(install.VisualKitDir, "01_atalhos", "xc2_pc_cristal.ico")
             : artwork.EnsureCrystalIcon();
         string? artDir = install.VisualKitDir ?? artwork.EnsureSteamArtDir();
-        string launchOpts = launchViaLauncher ? "" : GameRunner.BuildPlan(install, config, hardware).Arguments;
+        string launchOpts = launchViaLauncher ? "--play xc2" : GameRunner.BuildPlan(install, config, hardware).Arguments;
 
         var (_, artCount) = SteamIntegration.AddOrUpdateShortcut(
-            acc.ShortcutsPath, acc.GridDir, targetExe, startDir, ico, artDir, launchOpts);
+            acc.ShortcutsPath, acc.GridDir, targetExe, startDir, PlatformFiles.IsLinux ? ico : install.ExePath, artDir, launchOpts);
 
         PushSteam();
         Toast("Adicionado à Steam.");
@@ -1058,6 +1071,11 @@ public sealed partial class Backend
 
     void HandleDrop(string filePath, string context)
     {
+        if (context == "one")
+        {
+            CollectionCommand(new JsonObject { ["action"] = "setupFile", ["id"] = Trilogy.First, ["path"] = filePath });
+            return;
+        }
         if (context == "three")
         {
             CollectionCommand(new JsonObject { ["action"] = filePath.EndsWith(".nup", StringComparison.OrdinalIgnoreCase) ? "setupFile" : "importSave", ["id"] = Trilogy.Third, ["path"] = filePath });

@@ -184,12 +184,12 @@ const AudioEngine = (() => {
 
   // Each title plays its own piece on its own screens; the shelf is silent
   function wanted() {
-    const three = state.musicThree, s = state.config ? { on: state.config.musicEnabled, level: state.config.soundLevel } : three;
+    const de = document.body.dataset.game === 'de', three = de ? state.musicOne : state.musicThree, s = state.config ? { on: state.config.musicEnabled, level: state.config.soundLevel } : three;
     if (!s?.on || s.level === 'off' || state.playing.running || document.body.classList.contains('in-game')) return null;
     const volume = levelGain(s.level) * 0.52;
     if (document.body.classList.contains('tr-open')) {
-      const t = document.body.dataset.game === 'xc3' && (three?.tracks.find(x => x.id === three.track) || three?.tracks[0]);
-      return t ? { url: `/media/bgm3/${t.id}.ogg`, volume: volume * t.gain, end: t.loopEndSec, tail: t.tail } : null;
+      const t = (de || document.body.dataset.game === 'xc3') && (three?.tracks.find(x => x.id === three.track) || three?.tracks[0]);
+      return t ? { url: `/media/bgm${de ? 1 : 3}/${t.id}.ogg`, volume: volume * t.gain, start: t.loopStartSec || undefined, end: t.loopEndSec, tail: t.tail } : null;
     }
     if (!state.config) return null;
     const id = state.config.musicTrack || 'm01', t = state.bgmTracks.find(x => x.id === id);
@@ -513,7 +513,7 @@ function renderHome() {
 
   const playLabel = document.querySelector('#playBtn .play-btn-label');
   if (playLabel && state.install) {
-    playLabel.textContent = state.install.isReadyToPlay ? 'Jogar' : 'Instalar';
+    playLabel.textContent = state.preparing?.play ? 'Preparando' : state.install.isReadyToPlay ? 'Jogar' : 'Instalar';
   }
 
   if (plan) {
@@ -1530,6 +1530,20 @@ document.querySelector('[data-shelf]').addEventListener('click', () => window.li
 document.querySelectorAll('[data-nav]').forEach(el => {
   el.addEventListener('click', () => goScreen(el.dataset.nav));
 });
+
+// The effects of the game being compiled: the button says it, and there is a way around it
+window.renderPreparing = p => {
+  state.preparing = p;
+  $('prepareLine').hidden = !p;
+  if (p) {
+    $('preparePct').textContent = p.percent + '%';
+    const say = p.play ? 'O jogo abre quando terminar' : 'Preparando os efeitos do jogo';
+    if ($('prepareSay').textContent !== say) $('prepareSay').textContent = say;
+  }
+  const label = document.querySelector('#playBtn .play-btn-label');
+  if (label && state.install) label.textContent = p?.play ? 'Preparando' : state.install.isReadyToPlay ? 'Jogar' : 'Instalar';
+};
+$('prepareSkipBtn').addEventListener('click', () => { AudioEngine.playSfx('play', 0.95); cmd('prepare.skip'); });
 
 $('playBtn').addEventListener('click', () => {
   if (state.install && !state.install.isReadyToPlay) {

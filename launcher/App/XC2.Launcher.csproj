@@ -12,7 +12,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <Product>Xenoblade Chronicles Collection</Product>
     <Deterministic>true</Deterministic>
     <!-- A program that mostly waits: one quiet collector that keeps little, instead of several that keep a lot -->
@@ -51,6 +51,7 @@
     <EmbeddedResource Include="../ui/**/*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- What only Xenoblade 3 needs. Launchers through 0.2.x update themselves without knowing this folder, so it travels inside -->
     <EmbeddedResource Include="../support/xc3/**/*" Exclude="../support/xc3/pc_ui/**" LogicalName="xc3/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../support/xc1/**/*" Condition="'$(Xc2Linux)' != 'true'" LogicalName="xc1/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../support/xc3/pc_ui/*" Condition="'$(Xc2Linux)' != 'true'" LogicalName="xc3/pc_ui/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../support/xc3-linux/pc_ui/*" Condition="'$(Xc2Linux)' == 'true'" LogicalName="xc3/pc_ui/%(Filename)%(Extension)" />
   </ItemGroup>

@@ -1,5 +1,5 @@
 /* The launcher's one stylesheet. Each title speaks the language of its own menus: the shapes, colours and proportions here were
-   measured on the options screens of Xenoblade Chronicles 2 and 3. What moves behind them is in palco.js. */
+   measured on the options screens of the three games. What moves behind them is in palco.js. */
 :root {
   --game: Candara, Optima, "Gill Sans Nova", "Yu Gothic UI", Meiryo, "Segoe UI", "Noto Sans", Cantarell, "Ubuntu Sans", Ubuntu, "Open Sans", "Noto Sans CJK JP", system-ui, sans-serif;
   --read: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", Meiryo, "Noto Sans", Cantarell, "Ubuntu Sans", Ubuntu, "Open Sans", "Noto Sans CJK JP", system-ui, sans-serif;
@@ -82,6 +82,7 @@ html[data-theme=torna] #win .logo-wrap { top: 4.4rem }
 .plates { list-style: none; position: absolute; left: 3.5rem; top: 24.6rem; display: grid; gap: .6rem; justify-items: start }
 .plates .hex { width: 19rem; font-size: 1.25rem }
 .plates .big { margin-bottom: .35rem }
+.plates .prep p { margin: 0 0 .5rem 1.875rem; font-size: 1.125rem; text-shadow: 0 1px 3px #06102e } .plates .prep b { font-weight: 400; display: inline-block; min-width: 3.2rem }
 .plates .big .hex { --p: 1.875rem; width: 23rem; font-size: 1.875rem }
 .quiet { position: absolute; left: 4.75rem; bottom: 1.5rem; font-style: var(--lean); font-size: 1rem; color: #dce9ff; text-shadow: 0 1px 4px #0c1c5c }
 .quiet:is(:hover, .kbd-focus) { color: #fff; text-decoration: underline; text-underline-offset: .25em }
@@ -221,17 +222,15 @@ button.row { width: 100% }
 
 /* ---------- Aionios: words lit from within, and the flame on the chosen one ---------- */
 #tr-detail { font-weight: 700; color: var(--warm); text-shadow: 0 0 2px #ff8a66cc, 0 0 5px #e8492a99 }
-#trilogy[data-choice=de] #tr-detail { color: #f2fdff; text-shadow: 0 0 2px #6fdcffcc, 0 0 6px #1f9bc999 }
 #tr-logo { position: absolute; left: 3.9rem; top: 7.4rem; width: 23.25rem }
 .words { list-style: none; position: absolute; left: 0; top: 21.6rem; width: 34rem }
 .words li { position: relative; padding-left: 4.75rem; min-height: 3.375rem; display: flex; align-items: center; gap: 1.5rem; font-size: 1.8125rem; line-height: 1 }
 .words li small { font-size: 1.0625rem; opacity: 0; transition: opacity .15s; white-space: nowrap }
 .words li.on small, .words .big small { opacity: 1 }
 .words .big { min-height: 8.6rem; font-size: 4.5rem; letter-spacing: -.015em; padding-bottom: 1.4rem; margin-bottom: .5rem }
-.words .big button { white-space: nowrap }
+.words button { white-space: nowrap }
 .words .big small { position: absolute; left: 5rem; bottom: .6rem; font-size: 1.1875rem; letter-spacing: .005em }
 .words button:disabled { opacity: .55 }
-#trilogy[data-choice=de] .words li.on button { text-shadow: 0 0 3px #aef0ff, 0 0 14px #35c3f5 }
 .sheet-open #tr-hero { visibility: hidden }
 .page3 { position: absolute; inset: 0; animation: come3 .22s var(--ease) }
 @keyframes come3 { from { opacity: 0; transform: translateX(1.25rem) } }
@@ -306,15 +305,75 @@ kbd { display: inline-grid; place-items: center; min-width: 1.375rem; height: 1.
 [data-game=xc2] .menu button:is(.at, [aria-selected=true])::before, [data-game=xc2] .menu button:is(.at, [aria-selected=true])::after { content: ""; position: absolute; z-index: -1; inset: 0; clip-path: polygon(var(--p) 0, calc(100% - var(--p)) 0, 100% 50%, calc(100% - var(--p)) 100%, var(--p) 100%, 0 50%) }
 [data-game=xc2] .menu button::before { background: #b5c3de; opacity: .8 } [data-game=xc2] .menu button::after { inset: 1px !important; background: #22388f }
 [data-game=xc2] .menu [aria-selected=true]::after { background: linear-gradient(#2f55c4, #4377dc 50%, #366be0 50%, #4a86f0) }
-:is([data-game=xc3], [data-game=de]) .menu { background: #08062f; border-color: #ffc69266; color: var(--warm); font-weight: 700; scrollbar-color: #ffc692 transparent }
-:is([data-game=xc3], [data-game=de]) .menu .at { background: linear-gradient(90deg, transparent, #cf3029c0 35%, #cf3029c0 65%, transparent) }
-:is([data-game=xc3], [data-game=de]) .menu [aria-selected=true]::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: 0; height: .1875rem; background: var(--mint); transform: skewX(-38deg) }
+[data-game=xc3] .menu { background: #08062f; border-color: #ffc69266; color: var(--warm); font-weight: 700; scrollbar-color: #ffc692 transparent }
+[data-game=xc3] .menu .at { background: linear-gradient(90deg, transparent, #cf3029c0 35%, #cf3029c0 65%, transparent) }
+[data-game=xc3] .menu [aria-selected=true]::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: 0; height: .1875rem; background: var(--mint); transform: skewX(-38deg) }
 .menu [aria-selected=true] { font-weight: 700 }
 .toast { position: absolute; z-index: 50; left: 50%; bottom: 3.5rem; max-width: 40rem; padding: .625rem 1.5rem; transform: translateX(-50%); background: #0b1236f2; border-block: 1px solid #dfe8ff; text-align: center; font-size: 1.0625rem }
 #trilogy .toast { background: #08062ff2; border-color: #ffc692 }
 #toast { visibility: hidden; opacity: 0; transition: opacity .15s, visibility .15s } #toast.on { visibility: visible; opacity: 1 }
 .toast:is(.err, .error) { background: #7d1426f2; border-color: #ffb0a6 }
 .drop-overlay { position: absolute; z-index: 70; inset: 0; display: none; place-content: center; text-align: center; background: #0a1a52e6; font-style: var(--lean) } .drop-overlay.on { display: grid } .drop-overlay h1 { font-weight: 400 }
+
+/* ---------- Bionis: brown bars from the left edge with a ring at the end, the chosen one green, and parchment ---------- */
+#trilogy[data-choice=de] #tr-detail { --bar: linear-gradient(#5d4d43, #43372f); --lit: linear-gradient(#98c02f, #7ba11a); --rim: #94806d; --ink: #463c35; font-weight: 400; color: #f6f1e9; text-shadow: 0 1px 2px #0006 }
+#trilogy[data-choice=de] .words { top: 22.75rem; width: auto; display: grid; gap: .5rem; justify-items: start }
+#trilogy[data-choice=de] .words li { padding: 0; min-height: 0; gap: 1rem; font-size: 1.375rem }
+#trilogy[data-choice=de] .words button, #trilogy[data-choice=de] .cats3 button { position: relative; isolation: isolate; display: flex; align-items: center; width: 18.75rem; height: 2.625rem; padding: 0 3rem .0625rem 2.5rem; border: 1px solid var(--rim); border-left: 0; border-radius: 0 1.375rem 1.375rem 0; background: var(--bar); box-shadow: 0 .125rem .5rem #0006, inset 0 1px 0 #ffffff1c; font-weight: 400; font-size: 1.375rem; line-height: 1; color: #f6f1e9; white-space: nowrap; transition: width .12s var(--ease) }
+#trilogy[data-choice=de] :is(.words, .cats3) button::before { content: ""; position: absolute; z-index: auto; inset: auto; right: .75rem; top: 50%; width: 1.125rem; height: 1.125rem; margin-top: -.5625rem; border-radius: 50%; border: .125rem solid #8b7765; background: radial-gradient(circle, #8b7765 28%, transparent 32%); filter: none }
+#trilogy[data-choice=de] .cats3 button::after { content: none }
+#trilogy[data-choice=de] :is(.words li.on button, .cats3 [aria-current]) { width: 19.5rem; border-color: #dcebae; background: var(--lit); text-shadow: 0 1px 2px #3d5200b0 }
+#trilogy[data-choice=de] :is(.words li.on button, .cats3 [aria-current])::before { border-color: #fff; background: radial-gradient(circle, #fff 34%, transparent 40%) }
+#trilogy[data-choice=de] .words .big { display: block; min-height: 0; margin: 0 0 .75rem; padding: 0; letter-spacing: 0 }
+#trilogy[data-choice=de] .words .big button { width: 23.5rem; height: 3.75rem; padding-left: 2.5rem; border-radius: 0 1.9375rem 1.9375rem 0; font-size: 2.125rem }
+#trilogy[data-choice=de] .words .big.on button { width: 24.5rem }
+#trilogy[data-choice=de] .words .big button::before { right: 1rem; width: 1.625rem; height: 1.625rem; margin-top: -.8125rem }
+#trilogy[data-choice=de] .words li small { font-size: 1.0625rem; text-shadow: 0 1px 3px #000c }
+#trilogy[data-choice=de] .words .big small { position: static; display: block; margin: .625rem 0 0 2.5rem; font-size: 1.0625rem }
+#trilogy[data-choice=de] .words button:disabled { opacity: 1; color: #cfc3b6 }
+.ribbon { position: absolute; left: 0; top: 0; width: 27.5rem; height: 3.625rem; filter: drop-shadow(0 .125rem .25rem #0007) }
+.ribbon svg { position: absolute; inset: 0; width: 100%; height: 100% } .ribbon svg * { fill: none; stroke: #a08a72 }
+.ribbon .r0 { fill: #4a3d34; stroke: #a08a72; stroke-width: 1.5 } .ribbon .r1 { stroke: #a08a7266 } .ribbon .r2 { fill: #5d4d43; stroke-width: 2 } .ribbon .r3 { fill: #2b2420; stroke: #c4ad92; stroke-width: 2 }
+.ribbon h1 { position: absolute; left: 4.5rem; top: 0; line-height: 2.625rem; font-weight: 400; font-size: 1.5rem; white-space: nowrap }
+#trilogy[data-choice=de] .page3::before { content: ""; position: absolute; left: 23.25rem; right: 3.75rem; top: 5rem; bottom: 7rem; border: 1px solid #a3917d; border-radius: .375rem; background: #dbd4c8; box-shadow: 0 .25rem 1.25rem #0008, inset 0 0 0 .1875rem #ebe6dc }
+#trilogy[data-choice=de] .band { left: 23.4375rem; right: 3.9375rem; top: 5.1875rem; height: 2.375rem; border-radius: .25rem .25rem 0 0; background: linear-gradient(#9a4726, #84371a) }
+#trilogy[data-choice=de] .band::before, #trilogy[data-choice=de] .band::after { content: none }
+#trilogy[data-choice=de] .band h2 { font-weight: 400; font-size: 1.3125rem; color: #fbeee2 }
+#trilogy[data-choice=de] .cats3 { top: 5.125rem; width: auto; display: grid; gap: .4375rem }
+#trilogy[data-choice=de] .cats3 button:is(:hover, :focus-visible):not([aria-current]) { background: linear-gradient(#75634f, #574839); width: 19.5rem }
+#trilogy[data-choice=de] .rows3 { left: 24.125rem; right: 4.625rem; top: 8.375rem; max-height: 33.5rem; padding-right: .25rem; scrollbar-color: #94806d transparent; text-shadow: none; color: var(--ink) }
+#trilogy[data-choice=de] .r3 { min-height: 3rem; margin: 0; padding: 0 1.25rem; background: none; font-weight: 400; font-size: 1.25rem; color: var(--ink); text-shadow: none }
+#trilogy[data-choice=de] .r3:nth-child(odd) { background: #c9c0b2 }
+#trilogy[data-choice=de] .r3 small { opacity: .9 }
+#trilogy[data-choice=de] button.r3:is(:hover, :focus-visible, .open):not(:disabled) { background: #f3efe6; box-shadow: inset 0 0 0 .125rem #96b92f }
+#trilogy[data-choice=de] .r3.tall { padding: .625rem 1.25rem }
+#trilogy[data-choice=de] .v3 { width: 14.5rem; gap: .3125rem }
+#trilogy[data-choice=de] .v3 em { height: 1.625rem; border: 1px solid #a99c8b; border-radius: .25rem; background: #d3cbbd; box-shadow: inset 0 1px 2px #0002; color: var(--ink); font-size: 1.125rem }
+#trilogy[data-choice=de] .marks { gap: 0; height: .3125rem; border-radius: .1875rem; background: #6e6259; overflow: hidden }
+#trilogy[data-choice=de] .marks i { background: none; transform: none } #trilogy[data-choice=de] .marks i + i { box-shadow: -1px 0 0 #dbd4c855 }
+#trilogy[data-choice=de] .marks .c, #trilogy[data-choice=de] .marks .long::after { background: #a9cb3a; box-shadow: none; border-radius: .1875rem }
+#trilogy[data-choice=de] .acts .b3, #trilogy[data-choice=de] .go3 .b3, #trilogy[data-choice=de] .go3 .big3 { height: 2.125rem; padding: 0 1.25rem; border: 1px solid var(--rim); border-radius: 1.0625rem; background: var(--bar); font-weight: 400; font-size: 1.0625rem; color: #f6f1e9 }
+#trilogy[data-choice=de] .go3 .big3 { height: 3rem; padding: 0 2.5rem; border-radius: 1.5rem; border-color: #dcebae; background: var(--lit); font-size: 1.5rem; text-shadow: 0 1px 2px #3d5200b0 } #trilogy[data-choice=de] .big3::before { content: none }
+#trilogy[data-choice=de] .b3:is(:hover, :focus-visible), #trilogy[data-choice=de] .big3:is(:hover, :focus-visible) { background: var(--lit); border-color: #fff }
+#trilogy[data-choice=de] .say3 { left: 0; right: 0; top: auto; bottom: 3rem; min-height: 2.5rem; padding: .5rem 2.5rem; display: flex; align-items: center; background: #2e2620e0; border-top: 1px solid #a08a7266; font-size: 1.125rem; line-height: 1.3; text-shadow: none }
+#trilogy[data-choice=de] .say3::before { content: none }
+#trilogy[data-choice=de] .keys { left: 0; right: 0; bottom: 0; height: 3rem; padding-right: 2.25rem; justify-content: flex-end; align-items: center }
+#trilogy[data-choice=de] .keys:not(:empty) { background: #1c1815f0 }
+#trilogy[data-choice=de] .keys, #trilogy[data-choice=de] .keys button { font-weight: 400; color: #f1ebe2; text-shadow: none }
+#trilogy[data-choice=de] kbd { background: #f1ebe2; color: #2b2420 }
+#trilogy[data-choice=de] [data-page=saves] .band { display: none }
+#trilogy[data-choice=de] [data-page=saves]::before { left: 12rem; right: 12rem; bottom: 5rem }
+#trilogy[data-choice=de] [data-page=saves] .rows3 { left: 12.875rem; right: 12.875rem; top: 5.875rem; max-height: 37.75rem }
+#trilogy[data-choice=de] .r3.save { min-height: 4.75rem } #trilogy[data-choice=de] .r3 .thumb { background-color: #6e6259; border: 1px solid #a3917d }
+#trilogy[data-choice=de] [data-page=guide] .rows3 { max-height: none }
+#trilogy[data-choice=de] .r3.lit { background: #f3efe6 } #trilogy[data-choice=de] .r3 em.bad, #trilogy[data-choice=de] .warn3 { color: #a02f12 } #trilogy[data-choice=de] .warn3 { text-shadow: none }
+#trilogy[data-choice=de] .track3 { transform: none; border-radius: .25rem; background: #6e6259; overflow: hidden } #trilogy[data-choice=de] .track3 i { background: #a9cb3a; box-shadow: none }
+#trilogy[data-choice=de] .steps3 li { font-weight: 400 } #trilogy[data-choice=de] .steps3 li::before { width: .75rem; height: .75rem; top: 1rem; border-radius: 50%; transform: none; background: #a99c8b } #trilogy[data-choice=de] .steps3 :is(.on, .done)::before { background: #8db024 } #trilogy[data-choice=de] .steps3 .on { background: #f3efe6 }
+#trilogy[data-choice=de] .toast { background: #3a302af2; border-color: #a08a72 }
+[data-game=de] .menu { background: #dbd4c8; border: 1px solid #a3917d; border-radius: .375rem; box-shadow: 0 .5rem 1.5rem #0009, inset 0 0 0 .1875rem #ebe6dc; color: #463c35; scrollbar-color: #94806d transparent }
+[data-game=de] .menu button { height: 2.125rem; border-radius: 1.0625rem }
+[data-game=de] .menu [aria-selected=true] { font-weight: 400; background: #c9c0b2 }
+[data-game=de] .menu .at { background: linear-gradient(#98c02f, #7ba11a); color: #fff; text-shadow: 0 1px 2px #3d5200b0 }
 
 /* ---------- Without the stage (no WebGL): the same art, still ---------- */
 .flat #palco { display: none }

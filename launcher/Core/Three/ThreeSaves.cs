@@ -4,13 +4,13 @@ namespace XC2.Core;
 public static class ThreeSaves
 {
     public sealed record Found(string Folder, string Name, string Date, int Count);
-    static readonly HashSet<string> Prefixes = new(StringComparer.OrdinalIgnoreCase) { "bf3game", "bf3dlc", "bf3system" };
+    static readonly string[] Third = ["bf3game", "bf3dlc", "bf3system"], First = ["bfsgame", "bfsmeria", "bfssystem"];
 
-    static bool Ours(FileInfo f) => Prefixes.Any(p => f.Name.StartsWith(p, StringComparison.OrdinalIgnoreCase)) &&
+    static bool Ours(FileInfo f, bool one) => (one ? First : Third).Any(p => f.Name.StartsWith(p, StringComparison.OrdinalIgnoreCase)) &&
         f.Extension.ToLowerInvariant() is ".sav" or ".tmb" && f.Length is > 0 and < 16 << 20 && f.LinkTarget == null;
-    static FileInfo[] In(string folder) => new DirectoryInfo(folder).EnumerateFiles("bf3*").Where(Ours).ToArray();
-    static bool Slot(FileInfo f) => f.Extension.Equals(".sav", StringComparison.OrdinalIgnoreCase) && !f.Name.StartsWith("bf3system", StringComparison.OrdinalIgnoreCase);
-    static string Home(string game) => Path.Combine(game, "xenoblade3_data", "save", "user");
+    static FileInfo[] In(string folder, bool one = false) => new DirectoryInfo(folder).EnumerateFiles(one ? "bfs*" : "bf3*").Where(f => Ours(f, one)).ToArray();
+    static bool Slot(FileInfo f) => f.Extension.Equals(".sav", StringComparison.OrdinalIgnoreCase) && !f.Name.StartsWith("bf3system", StringComparison.OrdinalIgnoreCase) && !f.Name.StartsWith("bfssystem", StringComparison.OrdinalIgnoreCase);
+    static string Home(string game, bool one = false) => Path.Combine(game, one ? "xenoblade1_data" : "xenoblade3_data", "save", "user");
 
     public static int Count(string game) => Directory.Exists(Home(game)) ? In(Home(game)).Count(Slot) : 0;
 
@@ -29,24 +29,24 @@ public static class ThreeSaves
         return [.. list.OrderByDescending(x => x.Count)];
     }
 
-    public static int Import(string game, string from)
+    public static int Import(string game, string from, bool one = false)
     {
-        string source = File.Exists(from) ? Path.GetDirectoryName(from)! : from, home = Home(game);
+        string source = File.Exists(from) ? Path.GetDirectoryName(from)! : from, home = Home(game, one);
         if (!Directory.Exists(source)) throw new InvalidOperationException("Pasta indisponível.");
         if (Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(home)), PlatformFiles.PathComparison)) throw new InvalidOperationException("Esses saves já são os do jogo.");
-        var files = In(source);
+        var files = In(source, one);
         if (!files.Any(Slot))
         {
             // a folder one or two levels above is what people usually pick
-            source = Directory.EnumerateFiles(source, "bf3*.sav", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 4, IgnoreInaccessible = true })
-                .Select(f => Path.GetDirectoryName(f)!).Distinct().FirstOrDefault(d => In(d).Any(Slot)) ?? throw new InvalidOperationException("Não há save do Xenoblade Chronicles 3 nessa pasta.");
-            files = In(source);
+            source = Directory.EnumerateFiles(source, one ? "bfs*.sav" : "bf3*.sav", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 4, IgnoreInaccessible = true })
+                .Select(f => Path.GetDirectoryName(f)!).Distinct().FirstOrDefault(d => In(d, one).Any(Slot)) ?? throw new InvalidOperationException("Não há save do Xenoblade Chronicles 3 nessa pasta.");
+            files = In(source, one);
         }
         Directory.CreateDirectory(home);
-        var old = In(home);
+        var old = In(home, one);
         if (old.Length > 0)
         {
-            string keep = Path.Combine(game, "xenoblade3_data", "save", "antes-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            string keep = Path.Combine(game, one ? "xenoblade1_data" : "xenoblade3_data", "save", "antes-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
             Directory.CreateDirectory(keep);
             foreach (var f in old) f.CopyTo(Path.Combine(keep, f.Name));
             foreach (var f in old) f.Delete();

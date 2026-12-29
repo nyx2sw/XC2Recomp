@@ -90,18 +90,19 @@
   // One step at a time, as everywhere else: from a page to the first screen of the game, from there to the shelf
   $('tr-back-xc2').addEventListener('click',()=>{if(state.onboarding.open||state.screen==='home'||state.screen==='playing')toShelf();else goScreen(state.playing.running?'playing':'home');});
   // ---------- Music: one switch and one volume for the launcher, one piece for each title ----------
-  const heard=()=>{const m=state.musicThree;return m&&{...m,on:state.config?state.config.musicEnabled:m.on,level:state.config?.soundLevel||m.level};};
+  const tune=()=>selected==='de'?state.musicOne:state.musicThree;
+  const heard=()=>{const m=tune();return m&&{...m,on:state.config?state.config.musicEnabled:m.on,level:state.config?.soundLevel||m.level};};
   function setMusic(change){
-    const m=state.musicThree;if(!m)return;
+    const m=tune();if(!m)return;
     if(change.on&&heard().level==='off')change.level='low';
     Object.assign(m,change);
     if(state.config){if('on' in change)state.config.musicEnabled=change.on;if(change.level)state.config.soundLevel=change.level;}
-    post({t:'collection',action:'music',id:'xc3',...change});
+    post({t:'collection',action:'music',id:selected==='de'?'de':'xc3',...change});
     showMusic();if(panel)render();
   }
   function showMusic(){
     const m=heard(), b=$('tr-music'), silent=!m||!m.on||m.level==='off'||root.classList.contains('in-game');
-    b.hidden=selected!=='xc3'||!m?.tracks.length;
+    b.hidden=selected==='xc2'||!m?.tracks.length;
     $('tr-music-icon').setAttribute('href',silent?'#i-mute':'#i-sound');
     b.title=silent?'Ligar a música':'Silenciar a música';b.setAttribute('aria-label',b.title);
     AudioEngine.syncBgm();
@@ -137,15 +138,16 @@
   }
 
   // ---------- The screens of one title ----------
-  const fresh=()=>selected==='xc3'&&!titles.xc3?.installed; // the game is not here yet: the guide is what there is to see
-  let step=0, guiding=false, choosing=false, setup=null, starter={presets:[],saves:0,found:[]}; // the guide: its page, whether it is still going on, and what the program said
-  const pages=()=>fresh()||guiding?['','guide']:titles[selected]?.installed&&selected==='xc3'?['','saves','settings']:['','settings'];
+  const guided=id=>id==='xc3'||id==='de'&&!!setups.de; // which games the launcher installs by itself: Xenoblade 1 only when its part of the engine came along
+  const fresh=()=>guided(selected)&&!titles[selected]?.installed; // the game is not here yet: the guide is what there is to see
+  let step=0, guiding=false, choosing=false, setups={xc3:null,de:null}, preparing={}, starter={presets:[],saves:0,found:[]}; // the guide: its page, whether it is still going on, and what the program said
+  const pages=()=>fresh()||guiding?['','guide']:titles[selected]?.installed&&(selected==='xc3'||titles[selected].controls)?['','saves','settings']:['','settings'];
   function show(name){
     Menu.close();
     if(name==='settings'&&panel!=='settings'){editing=cloneVideo(titles[selected].video);preferredSize=null;tab=0;}
     if(name!=='settings')editing=null;
     panel=name;
-    if(name==='guide'&&fresh()&&!setup?.file&&setup?.phase!=='run')setTimeout(()=>{if(panel==='guide')request('setup');},60);
+    if(name==='guide'&&fresh()&&!setups[selected]?.file&&setups[selected]?.phase!=='run')setTimeout(()=>{if(panel==='guide')request('setup');},60);
     root.classList.toggle('sheet-open',!!name);Palco.page(!!name);
     page3.hidden=!name;
     page3.scrollTop=0;
@@ -166,26 +168,32 @@
   }
   // The words of the title. The lit one burns: the stage looks for li.on
   function hero(t){
+    const setup=setups[selected], ready=preparing[selected];
     const blocked=Object.values(titles).some(x=>x.running)&&!t.running, mine=$('tr-actions').querySelector('li.on')?.dataset.k||'play';
     const say=t.running?'Jogo em execução':blocked?'Feche o outro jogo para iniciar.':!t.installed?(fresh()?'A partir do seu arquivo .nup':'Localize o jogo neste computador para começar.'):
-      selected==='xc3'&&saveList[0]?'Último save · '+saveList[0].date:'';
-    const words=[t.installed?['play','data-op="play"'+(t.running||blocked?' disabled':''),t.running?'Em execução':'Jogar',say]:fresh()?['play','data-page="guide"',setup?.phase==='run'?'Instalando':'Instalar jogo',setup?.phase==='run'?Math.floor(setup.percent)+'%':setup?.resume?'Continua de onde parou':say]:['play','data-op="locate"','Localizar jogo',say]];
+      (selected==='xc3'||t.controls)&&savesNow()[0]?'Último save · '+savesNow()[0].date:'';
+    const words=[ready?['play','data-op="play"',ready.play?'Preparando':'Jogar',ready.play?'<b data-raw>'+ready.percent+'%</b> <span>O jogo abre quando terminar</span>':'<b data-raw>'+ready.percent+'%</b> <span>Preparando os efeitos do jogo</span>']:t.installed?['play','data-op="play"'+(t.running||blocked?' disabled':''),t.running?'Em execução':'Jogar',say]:fresh()?['play','data-page="guide"',setup?.phase==='run'?'Instalando':'Instalar jogo',setup?.phase==='run'?Math.floor(setup.percent)+'%':setup?.resume?'Continua de onde parou':say]:['play','data-op="locate"','Localizar jogo',say]];
+    if(ready)words.push(['skip','data-op="prepareSkip"','Jogar sem esperar','O jogo pode travar um pouco na primeira vez em cada lugar']);
     if(fresh()&&setup?.phase!=='run')words.push(['locate','data-op="locate"','Já tenho instalado','Escolha a pasta do jogo']);
     if(pages().includes('saves'))words.push(['saves','data-page="saves"','Saves']);
     if(!fresh())words.push(['settings','data-page="settings"','Configurações',t.video?summary(t.video):'']);
     words.push(['back','data-op="back"','Voltar']);
-    const html=words.map(([k,at,label,small],i)=>'<li data-k="'+k+'" data-come="'+(1.12+i*.08)+'" class="'+(i?'':'big')+(k===mine?' on':'')+'"><button type="button" '+at+'>'+label+'</button>'+(small?'<small>'+esc(small)+'</small>':'')+'</li>').join('');
+    const html=words.map(([k,at,label,small],i)=>'<li data-k="'+k+'" data-come="'+(1.12+i*.08)+'" class="'+(i?'':'big')+(k===mine?' on':'')+'"><button type="button" '+at+'>'+label+'</button>'+(small?'<small>'+(ready&&k==='play'?small:esc(small))+'</small>':'')+'</li>').join('');
     if($('tr-actions').dataset.was!==html){$('tr-actions').dataset.was=html;$('tr-actions').innerHTML=html;}
   }
   const burn=li=>{if(li)all($('tr-actions'),'li').forEach(x=>x.classList.toggle('on',x===li));};
   for(const type of ['pointerover','focusin'])$('tr-actions').addEventListener(type,e=>burn(e.target.closest('li')));
+  // Xenoblade 1 names each screen on the ribbon with the ring, at the top left, as its own menus do
+  const ribbon=name=>selected!=='de'?'':'<div class="ribbon"><svg viewBox="0 0 440 58" aria-hidden="true"><path class="r0" d="M0 0H424q9 0 5 8L415 35q-4 7-12 7H92q-10 0-16 6-13 10-30 10Q18 58 0 40Z"/><path class="r1" d="M66 9H372l6 5h34M66 34h150"/><circle class="r2" cx="37" cy="26" r="21"/><circle class="r3" cx="37" cy="26" r="15"/></svg><h1>'+name+'</h1></div>';
   const band=name=>'<div class="band"><h2>'+name+'</h2></div>';
+  let savesOne=[];
+  const savesNow=()=>selected==='de'?savesOne:saveList;
   function saves(){
-    const slot=x=>x==='00a'?'Automático':x==='01'?'Rápido':'Manual '+x;
+    const one=selected==='de', saveList=savesNow(), kind=x=>x==='00a'?'Automático':x==='01'&&!one?'Rápido':'Manual '+(one?+x+1:x), slot=x=>x[0]==='m'?kind(x.slice(1))+'<small>Futuro Conectado</small>':kind(x);
     page3.dataset.page='saves';
-    page3.innerHTML=band('Saves')+'<div class="rows3 scroll" id="tr-list">'+
-      (saveList.map(s=>'<div class="r3 save">'+(s.hasImage?'<img class="thumb" alt="" src="/preview/'+s.slot+'.bmp?v='+s.stamp+'">':'<span class="thumb none"></span>')+
-        '<span>'+slot(s.slot)+'</span><em>'+esc(s.date)+'</em></div>').join('')||'<p class="empty">Nenhum save encontrado neste perfil.</p>')+'</div>';
+    page3.innerHTML=ribbon('Saves')+band('Saves')+'<div class="rows3 scroll" id="tr-list">'+
+      (saveList.map(s=>'<div class="r3 save">'+(s.hasImage?'<img class="thumb" alt="" src="/preview/'+(one?'one-':'')+s.slot+'.bmp?v='+s.stamp+'">':'<span class="thumb none"></span>')+
+        '<span>'+slot(s.slot)+'</span><em>'+esc(s.date)+'</em></div>').join('')||'<p class="empty">Nenhum save encontrado neste perfil.</p>')+(one?guideRow('De uma pasta','Escolha a pasta com os arquivos bfsgame. Os saves daqui ficam numa cópia.',guideButton('saveFrom','Escolher pasta')):'')+'</div>';
   }
   // ---------- First steps ----------
   const GB=n=>(n/1073741824).toLocaleString(I18N.locale,{maximumFractionDigits:0})+' GB';
@@ -194,25 +202,26 @@
   const guideButton=(op,label,more='')=>'<span class="acts"><button type="button" class="b3" data-op="'+op+'"'+more+'>'+label+'</button></span>';
   const guideNext=(op,label)=>'<div class="go3"><button type="button" class="big3" data-op="'+op+'">'+label+'</button></div>';
   function guideStart(t){
+    const setup=setups[selected];
     if(t.installed&&step===0)step=1;
     if(!t.installed)step=0;
     const running=setup?.phase==='run', [title,body,say]=(step===0?guideGame:step===1?guidePicture:step===2?guideNames:guideSaves)(t);
     page3.dataset.page='guide';
-    page3.innerHTML='<nav class="cats3" aria-label="Guia inicial">'+['Jogo','Imagem','Nomes','Save'].map((n,i)=>i===2&&!hasNames(t)?'':'<button type="button" data-step="'+i+'"'+(i===step?' aria-current="true"':t.installed?i?'':' disabled':' disabled')+'>'+n+'</button>').join('')+'</nav>'+
+    page3.innerHTML=ribbon('Instalar jogo')+'<nav class="cats3" aria-label="Guia inicial">'+(selected==='de'?['Jogo']:['Jogo','Imagem','Nomes','Save']).map((n,i)=>i===2&&!hasNames(t)?'':'<button type="button" data-step="'+i+'"'+(i===step?' aria-current="true"':t.installed?i?'':' disabled':' disabled')+'>'+n+'</button>').join('')+'</nav>'+
       band(title)+'<div class="rows3 scroll'+(step===1&&starter.dlss!=null?' many':'')+'" id="tr-list">'+body+'</div><p class="say3">'+say+'</p>';
     page3.classList.toggle('running',running);
   }
   function guideGame(){
-    const s=setup||{phase:'pick'}, ready=s.phase==='ready';
+    const s=setups[selected]||{phase:'pick'}, one=selected==='de', ready=s.phase==='ready';
     if(s.phase==='run')return ['Instalando','<div class="count3"><strong><span id="tr-pct" data-raw>'+Math.floor(s.percent)+'</span><sup>%</sup></strong><span class="track3"><i style="width:'+s.percent+'%"></i></span></div>'+
-      '<ol class="steps3">'+STEPS.map((n,i)=>'<li class="'+(i<s.stage?'done':i===s.stage?'on':'')+'">'+n+'<small>'+(i===s.stage&&s.detail?esc(s.detail):'')+'</small></li>').join('')+'</ol>'+
+      '<ol class="steps3">'+STEPS.map((n,i)=>one&&i===2?'':'<li data-i="'+i+'" class="'+(i<s.stage?'done':i===s.stage?'on':'')+'">'+n+'<small>'+(i===s.stage&&s.detail?esc(s.detail):'')+'</small></li>').join('')+'</ol>'+
       '<div class="go3"><button type="button" class="b3" data-op="setupCancel">Cancelar</button></div>','Pode minimizar e usar o computador. Se parar no meio, depois continua de onde estava.'];
     const short=s.free!=null&&s.free<s.need;
-    return ['Instalar o jogo',(ready?guideRow('Xenoblade Chronicles 3 · '+esc(s.version||''),'<b data-raw>'+esc(s.file)+'</b>',guideButton('setupPick','Trocar arquivo'))
-        :guideRow('Arquivo do jogo','Switch 2 Edition 3.0.0, em formato .nup. Também dá pra arrastar para cá.',guideButton('setupPick','Escolher arquivo'),' lit'))+
+    return ['Instalar o jogo',(ready?guideRow(names[selected]+' · '+esc(s.version||''),'<b data-raw>'+esc(s.file)+'</b>',guideButton('setupPick','Trocar arquivo'))
+        :guideRow('Arquivo do jogo',one?'Switch 2 Edition 2.0.0, em formato .nup. Também dá pra arrastar para cá.':'Switch 2 Edition 3.0.0, em formato .nup. Também dá pra arrastar para cá.',guideButton('setupPick','Escolher arquivo'),' lit'))+
       guideRow('Pasta de instalação','<b data-raw>'+esc(s.target||'—')+'</b>',guideButton('setupTarget','Trocar pasta'))+
       guideRow('Espaço em disco','','<em'+(short?' class="bad"':'')+'>'+(s.free==null?'—':GB(s.free)+' livres, precisa de '+GB(s.need))+'</em>')+
-      (ready?guideRow('Expansões','','<em>'+(s.future?'Todas, com Futuro Redimido':'Sem Futuro Redimido')+'</em>'):'')+
+      (ready&&!one?guideRow('Expansões','','<em>'+(s.future?'Todas, com Futuro Redimido':'Sem Futuro Redimido')+'</em>'):'')+
       (s.reason?'<p class="warn3">'+esc(s.reason)+'</p>':'')+
       (ready&&!s.reason?guideNext('setupStart',s.resume?'Continuar':'Instalar'):''),
       'O launcher confere o arquivo, extrai o jogo e prepara tudo para este computador. O seu arquivo não é alterado.'];
@@ -244,16 +253,16 @@
     request('video',{profile});
   }
   // Installing goes on by itself: only the numbers are touched, twice a second
-  function tick(){
-    const cap=$('t-xc3'), on=setup?.phase==='run';
-    if(on&&!titles.xc3?.installed)cap.querySelector('.sub span').textContent='Instalando · '+Math.floor(setup.percent)+'%';
-    if(page!=='detail'||selected!=='xc3')return;
+  function tick(id){
+    const setup=setups[id], cap=$('t-'+id), on=setup?.phase==='run';
+    if(on&&!titles[id]?.installed)cap.querySelector('.sub span').textContent='Instalando · '+Math.floor(setup.percent)+'%';
+    if(page!=='detail'||selected!==id)return;
     if(panel===''){const small=$('tr-actions').querySelector('[data-k=play] small');if(on&&small&&$('tr-actions').dataset.on)small.textContent=Math.floor(setup.percent)+'%';else render();$('tr-actions').dataset.on=on?'1':'';return;}
     if(panel!=='guide')return;
     const li=page3.querySelectorAll('.steps3 li');
     if(!on||!li.length){render();return;}
     $('tr-pct').textContent=Math.floor(setup.percent);page3.querySelector('.track3 i').style.width=setup.percent+'%';
-    li.forEach((x,i)=>{x.className=i<setup.stage?'done':i===setup.stage?'on':'';x.lastElementChild.textContent=i===setup.stage?setup.detail||'':'';});
+    li.forEach(x=>{const i=+x.dataset.i;x.className=i<setup.stage?'done':i===setup.stage?'on':'';x.lastElementChild.textContent=i===setup.stage?setup.detail||'':'';});
   }
   const fields={
     window:['Modo de tela',[['windowed','Janela'],['borderless','Sem bordas'],['fullscreen','Tela cheia']]],
@@ -326,7 +335,7 @@
   function valueOf(key,v=editing){
     if(key==='minimize')return titles[selected].minimize?'1':'0';
     if(key==='text')return titles[selected].text??null;
-    if(OWN.includes(key)){const m=heard();return selected!=='xc3'||!m?.tracks.length?null:key==='volume'?m.level:!m.on||m.level==='off'?'':(m.tracks.find(t=>t.id===m.track)||m.tracks[0]).id;}
+    if(OWN.includes(key)){const m=heard();return selected==='xc2'||!m?.tracks.length?null:key==='volume'?m.level:!m.on||m.level==='off'?'':(m.tracks.find(t=>t.id===m.track)||m.tracks[0]).id;}
     return fields[key]?v?.[key]:v?.graphics?.[key];
   }
   // The runtime still accepts a scale. Keep this implementation detail
@@ -341,8 +350,9 @@
   }
   function optionText(key,v){
     if(key==='minimize')return v==='1'?'Sim':'Não';
-    if(key==='music')return state.musicThree.tracks.find(t=>t.id===v)?.title||'Desligada';
+    if(key==='music')return tune().tracks.find(t=>t.id===v)?.title||'Desligada';
     if(fields[key])return fields[key][1].find(x=>x[0]===v)?.[1]??v;
+    if(key==='text'&&selected==='de'&&v==='pt-br')return 'Português';
     if(labels[key]?.[v])return labels[key][v];
     const n=Number(v).toLocaleString(I18N.locale,{maximumFractionDigits:3});
     switch(key){
@@ -356,7 +366,7 @@
   }
   function choices(key){
     if(key==='minimize')return ['0','1'];
-    if(key==='music')return ['',...state.musicThree.tracks.map(t=>t.id)];
+    if(key==='music')return ['',...tune().tracks.map(t=>t.id)];
     if(key==='text')return titles[selected].texts||[];
     if(key==='volume')return ['off','low','med','high'];
     if(key==='resolution'){
@@ -386,7 +396,7 @@
     if(key==='minimize'){request('minimize',{value:value==='1'});return;}
     if(key==='music'){setMusic(value?{on:true,track:value}:{on:false});return;}
     if(key==='volume'){setMusic({level:value});return;}
-    if(key==='text'){request('text',{id:'xc3',value});return;}
+    if(key==='text'){request('text',{id:selected,value});return;}
     if(!editing||!choices(key).includes(value)||value===valueOf(key)||titles[selected].running||inactive(key))return;
     let notice='';
     if(key==='upscale'){
@@ -413,11 +423,33 @@
   // The value, and under it one slanted mark for each choice there is, the lit one saying where this is among them
   function optionRow(k,t){
     const v=valueOf(k);
-    if(v==null||(k==='discord_presence'&&!choices(k).length))return '';
+    if(v==null||(!fields[k]&&!OWN.includes(k)&&!choices(k).length))return ''; // not something this game has
     const list=choices(k), at=list.indexOf(v), r=k==='resolution'&&renderSize(v), shown=isSwitch(k)?(v==='1'?'Ligado':'Desligado'):r?dimensions(r):optionText(k,v);
     const marks=list.length>9?'<i class="long" style="--at:'+(at/Math.max(1,list.length-1)).toFixed(3)+'"></i>':list.map((_,i)=>'<i'+(i===at?' class="c"':'')+'></i>').join('');
     return '<button type="button" class="r3" data-opt="'+k+'"'+(isOff(k,t)?' disabled':'')+(isSwitch(k)?' role="switch" aria-checked="'+(v==='1')+'"':' aria-haspopup="listbox"')+'><span>'+details[k][0]+'</span>'+
       '<span class="v3"><em class="select">'+esc(shown)+'</em><span class="marks">'+marks+'</span></span></button>';
+  }
+  // The game in the Steam library and on the desktop: both open it at once
+  let steam=[];
+  function outsideRows(){
+    return (steam.map(a=>{const has=a.games.includes(selected);return '<div class="r3 tall"><span>'+(steam.length>1?'Steam · <b data-raw>'+esc(a.name)+'</b>':'Steam')+'<small>'+(a.open?'Feche a Steam para mudar o atalho.':'Põe o jogo na sua biblioteca, com capa e ícone.')+'</small></span><span class="acts">'+
+      (has?'<button type="button" class="b3" data-op="steamRemove" data-user="'+esc(a.user)+'"'+(a.open?' disabled':'')+'>Remover</button>':'')+'<button type="button" class="b3" data-op="steamAdd" data-user="'+esc(a.user)+'"'+(a.open?' disabled':'')+'>'+(has?'Atualizar':'Adicionar à biblioteca')+'</button></span></div>';}).join(''))+
+      '<div class="r3 tall"><span>Atalho na área de trabalho<small>Abre o jogo direto.</small></span><span class="acts"><button type="button" class="b3" data-op="shortcut">Criar atalho</button></span></div>';
+  }
+  // The art of the first screen in the sizes of the Steam library. at: where the picture is looked at, from 0 to 1
+  const STEAM={de:{x:.49,wide:.575,hero:.66,tall:.485,near:1.04},xc3:{x:.5,wide:.46,hero:.4,tall:.49,near:1}};
+  async function steamPictures(id){
+    const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src;}), k=STEAM[id];
+    const [back,logo]=await Promise.all([load(art(id)+'.jpg'),load(art(id)+'l.png')]);
+    const make=(w,h,x,y,logoWidth,logoAt)=>{
+      const c=document.createElement('canvas'), g=c.getContext('2d'), s=Math.max(w/back.width,h/back.height)*k.near, cw=w/s, ch=h/s;
+      c.width=w;c.height=h;g.imageSmoothingQuality='high';
+      g.drawImage(back,Math.min(back.width-cw,Math.max(0,x*back.width-cw/2)),Math.min(back.height-ch,Math.max(0,y*back.height-ch/2)),cw,ch,0,0,w,h);
+      if(logoWidth){const lw=w*logoWidth,lh=lw*logo.height/logo.width;g.shadowColor='#0009';g.shadowBlur=w*.03;g.drawImage(logo,(w-lw)/2,h*logoAt-lh/2,lw,lh);}
+      return c.toDataURL('image/png');
+    };
+    const plain=()=>{const c=document.createElement('canvas');c.width=logo.width;c.height=logo.height;c.getContext('2d').drawImage(logo,0,0);return c.toDataURL('image/png');};
+    return {p:make(600,900,k.tall,.5,.86,.2),wide:make(920,430,k.x,k.wide,.5,.3),hero:make(1920,620,k.x,k.hero,0,0),logo:plain(),icon:make(256,256,k.tall,.6,.9,.3)};
   }
   function settings(t){
     const full=!!(editing&&t.controls), name=full?tabs[tab][0]:'Sistema';
@@ -427,16 +459,20 @@
     const rows=(full?tabs[tab][1]:OWN).map(k=>optionRow(k,t)).join('')+
       (system?'<div class="r3 tall"><span>Pasta do jogo<small data-raw>'+esc(t.folder||'—')+'</small></span><span class="acts">'+
         (t.installed?'<button type="button" class="b3" data-op="folder">Abrir pasta</button>':'')+
-        (t.running?'':'<button type="button" class="b3" data-op="locate">'+(t.installed?'Trocar pasta':'Localizar jogo')+'</button>')+'</span></div>':'');
-    page3.innerHTML='<nav class="cats3" aria-label="Categorias">'+cats+'</nav>'+band(name)+
-      '<div class="rows3 scroll" id="tr-list">'+(t.installed&&selected==='xc3'&&!editing?'<p class="empty">Não foi possível ler o INI. Confira a instalação.</p>':'')+rows+(full&&tab===1?dlssRow():'')+'</div><p class="say3" id="tr-guide"></p>';
+        (t.running?'':'<button type="button" class="b3" data-op="locate">'+(t.installed?'Trocar pasta':'Localizar jogo')+'</button>')+'</span></div>'+(t.installed?outsideRows():''):'');
+    page3.innerHTML=ribbon('Configurações')+'<nav class="cats3" aria-label="Categorias">'+cats+'</nav>'+band(name)+
+      '<div class="rows3 scroll" id="tr-list">'+(t.installed&&!editing&&(selected==='xc3'||t.controls)?'<p class="empty">Não foi possível ler o INI. Confira a instalação.</p>':'')+rows+(full&&tab===1?dlssRow():'')+'</div><p class="say3" id="tr-guide"></p>';
   }
   function guide(el){
     const out=$('tr-guide'), row=(el||document.activeElement)?.closest?.('[data-opt]');
     if(!out)return;
     const k=row?.dataset.opt;
-    let msg=titles[selected].running&&!OWN.includes(k)?'Feche o jogo para alterar os gráficos.':k?inactive(k)||details[k][1]:'Tudo é salvo na hora.';
-    if(k==='scene_distance')msg=({
+    let msg=titles[selected].running&&!OWN.includes(k)?'Feche o jogo para alterar os gráficos.':k?inactive(k)||(k==='text'&&selected==='de'?'Menus, legendas e missões em português. As vozes ficam como estão.':details[k][1]):'Tudo é salvo na hora.';
+    if(k==='scene_distance'&&selected==='de')msg=({
+      original:'Mantém as distâncias originais do cenário. Use como referência para comparar a qualidade e o FPS.',
+      long:'Cenário e capim até 2× mais longe, na campanha e em Futuro Conectado.',
+      max:'Objetos até 3× mais longe, com o mesmo capim da Ampliada. Pode reduzir o FPS.'})[valueOf(k)]||msg;
+    else if(k==='scene_distance')msg=({
       original:'Mantém as distâncias originais do cenário. Use como referência para comparar a qualidade e o FPS.',
       long:'Amplia em até 50% a distância de detalhe de árvores, arbustos e objetos do cenário. O alcance dos inimigos é o original.',
       max:'Até 3× o alcance dos detalhes. Em Rae-Bel, o capim aparece até 2× mais longe. Experimental. Pode reduzir o FPS.'})[valueOf(k)]||msg;
@@ -450,7 +486,7 @@
     if(isSwitch(key)){selectValue(key,now==='1'?'0':'1');return;}
     Menu.open(row,list.map(v=>{
       const r=key==='resolution'&&renderSize(v);
-      return {raw:key==='music'&&!!v,text:r?dimensions(r):optionText(key,v),sub:key==='music'?state.musicThree.tracks.find(t=>t.id===v)?.where||'':r&&sizeLabel(r)!==r.height+'p'?sizeLabel(r):'',on:v===now};
+      return {raw:key==='music'&&!!v,text:r?dimensions(r):optionText(key,v),sub:key==='music'?tune().tracks.find(t=>t.id===v)?.where||'':r&&sizeLabel(r)!==r.height+'p'?sizeLabel(r):'',on:v===now};
     }),i=>selectValue(key,list[i]));
   }
   function showCat(n){
@@ -470,14 +506,18 @@
       case 'music':setMusic({on:$('tr-music-icon').getAttribute('href')==='#i-mute'});break;
       case 'home':back();break;
       case 'play':case 'locate':request(op);break;
+      case 'steamAdd':steamPictures(selected).catch(()=>({})).then(pictures=>request('steamAdd',{user:b.dataset.user,pictures}));break;
+      case 'steamRemove':request(op,{user:b.dataset.user});break;
+      case 'shortcut':request(op);break;
+      case 'prepareSkip':post({t:'collection',action:op,id:selected});break;
       case 'folder':request('open',{what:'folder'});break;
-      case 'setupPick':case 'setupTarget':request(op,{id:'xc3'});break;
-      case 'setupStart':request(op,{id:'xc3'});break;
-      case 'setupCancel':if(armed(b))post({t:'collection',action:op,id:'xc3'});break;
+      case 'setupPick':case 'setupTarget':request(op);break;
+      case 'setupStart':request(op);break;
+      case 'setupCancel':if(armed(b))post({t:'collection',action:op,id:selected});break;
       case 'guideNext':step=step===1&&hasNames(titles.xc3)?2:3;render();break;
       case 'guideEnd':guiding=false;show('');$('tr-actions').querySelector('button')?.focus({preventScroll:true});break;
       case 'dlss':choosing=panel==='guide';request('dlss',{id:'xc3'});break;
-      case 'saveFrom':request('importSave',{id:'xc3'});break;
+      case 'saveFrom':request('importSave',{id:selected});break;
       case 'saveFound':request('importSave',{id:'xc3',path:starter.found[+b.dataset.found]?.folder});break;
       case 'saveFolder':request('open',{what:'saves'});break;
       case 'mae':{
@@ -497,19 +537,30 @@
       return;
     }
     if(m.t==='dlss3'){starter.dlss=m.at;const x=$('tr-dlss');if(x)x.textContent=m.at;return;}
-    if(m.t==='setup3'){setup=m.setup;tick();return;}
+    if(m.t==='open'){pendingOpen='';if(page==='shelf'){Palco.skip();}if(!(page==='detail'&&selected===m.id)&&!(page==='xc2'&&m.id==='xc2')){choose(m.id,false);openTitle(m.id);}return;}
+    if(m.t==='prepare'){
+      const was=preparing[m.id];preparing[m.id]=m.run?m:null;
+      if(m.id==='xc2')window.renderPreparing?.(preparing.xc2);
+      if(page==='detail'&&selected===m.id&&panel===''){const at=$('tr-actions').querySelector('[data-k=play] small b');if(was&&m.run&&was.play===m.play&&at)at.textContent=m.percent+'%';else render();}
+      return;
+    }
+    if(m.t==='setup3'){setups[m.id||'xc3']=m.setup;tick(m.id||'xc3');return;}
     if(m.t!=='collection')return;
     const missing=titles.xc3&&!titles.xc3.installed;
-    if('setup' in m)setup=m.setup;if(m.guide)starter=m.guide;
+    if('setup' in m)setups.xc3=m.setup;
+    if('setupOne' in m)setups.de=m.setupOne;if(m.guide)starter=m.guide;
     busy=false;root.removeAttribute('aria-busy');
+    if(m.steam)steam=m.steam;
     if(m.saves)saveList=m.saves;
+    if(m.savesOne)savesOne=m.savesOne;
     if(m.music){state.musicThree=m.music;if(state.config){state.config.musicEnabled=m.music.on;state.config.soundLevel=m.music.level;}}
+    if(m.musicOne)state.musicOne=m.musicOne;
     if(m.notice&&(m.error||previousAction!=='video'))showMessage(m.notice,m.error);
     for(const t of m.titles||[]){
       titles[t.id]=t;
-      const button=cover(t.id), status=t.running?'Em execução':t.installed?'':t.id==='xc3'&&setup?.phase==='run'?'Instalando · '+Math.floor(setup.percent)+'%':'Não instalado', cap=$('t-'+t.id);
+      const button=cover(t.id), status=t.running?'Em execução':t.installed?'':setups[t.id]?.phase==='run'?'Instalando · '+Math.floor(setups[t.id].percent)+'%':'Não instalado', cap=$('t-'+t.id);
       Palco.absent(num(t.id),!t.installed);cap.classList.toggle('absent',!!status);
-      cap.querySelector('.sub span').textContent=status||(t.id==='xc3'?(m.saves||saveList)[0]?'Último save · '+(m.saves||saveList)[0].date:'':t.place||'');
+      cap.querySelector('.sub span').textContent=status||(t.id==='xc2'?t.place||'':(t.id==='de'?savesOne:saveList)[0]?'Último save · '+(t.id==='de'?savesOne:saveList)[0].date:'');
       button.setAttribute('aria-label',names[t.id]+(status?', '+status:''));
     }
     const running=Object.values(titles).some(t=>t.running);
@@ -521,6 +572,7 @@
       choose(pendingOpen||(titles.xc2?.installed?'xc2':ids.find(k=>titles[k]?.installed)||'xc2'));
       if(pendingOpen){const id=pendingOpen;pendingOpen='';queueMicrotask(()=>openTitle(id));}
     }
+    if(selected==='de'&&panel==='guide'&&titles.de?.installed)show(''); // it has just arrived, and there is nothing more to ask
     const kept=titles[selected]?.video;
     if(unsent&&!m.error&&editing&&kept){editing.revision=kept.revision;previousAction='';keep();return;}
     unsent=false;
@@ -604,8 +656,8 @@
     if(page==='xc2')return;
     e.preventDefault();e.stopImmediatePropagation();
     // the game's file, or a save, dropped on the guide
-    if(type==='drop'&&panel==='guide'&&setup?.phase!=='run'&&step!==1&&e.dataTransfer?.files?.length)
-      window.chrome?.webview?.postMessageWithAdditionalObjects?.(JSON.stringify({t:'drop',context:'three'}),[e.dataTransfer.files[0]]);
+    if(type==='drop'&&panel==='guide'&&setups[selected]?.phase!=='run'&&step!==1&&e.dataTransfer?.files?.length)
+      window.chrome?.webview?.postMessageWithAdditionalObjects?.(JSON.stringify({t:'drop',context:selected==='de'?'one':'three'}),[e.dataTransfer.files[0]]);
   },true);
   window.libraryRelease=gp=>{
     if(!guardPad)return false;
