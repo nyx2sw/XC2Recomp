@@ -19,6 +19,10 @@
 static const SnxNativeUiHost *host;
 static const char default_client_id[] = "1565188165587828832";
 static char client_id[24];
+static const char torna_art[] =
+    "https://assets.nintendo.com/image/upload/c_fill,g_center,h_512,w_512,f_jpg/"
+    "store/software/switch/70010000014081/"
+    "c2873a687f65c4af6ee516438727250679b892f646ea24a44b50b41e2e229db4";
 static long long started; /* Unix seconds when the game started */
 static _Atomic int enabled;
 static _Atomic int portuguese; /* 0 = EN, 1 = PT-BR, 2 = PT-BR (JP names) */
@@ -693,6 +697,12 @@ static void describe(char *json, size_t cap) {
     escape(b, sizeof b, state);
     n += snprintf(json + n, cap - (size_t)n, ",\"state\":\"%s\"", b);
   }
+  /* the expansion has a cover of its own; the game shows the application's */
+  if (current_torna)
+    n += snprintf(json + n, cap - (size_t)n,
+                  ",\"assets\":{\"large_image\":\"%s\","
+                  "\"large_text\":\"Torna \xe2\x80\x93 The Golden Country\"}",
+                  torna_art);
   snprintf(json + n, cap - (size_t)n, "}");
 }
 

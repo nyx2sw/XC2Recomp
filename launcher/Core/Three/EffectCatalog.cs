@@ -20,6 +20,8 @@ public static class EffectCatalog
     public const string One = "xc1_catalog.bin", Three = "xc3_catalog.bin";
     const int Header = 128, Smallest = 160, Longest = 0x100000, Piece = 32 << 20, Tail = 1 << 20, Block = 1 << 29;
 
+    const byte ListVersion = 1; // in a byte the engine does not read: a list made before it is made again. 1: programs at any 8 bytes
+
     readonly record struct Key(ulong A, ulong B, uint C);
     sealed class Found { public byte Stage; public required byte[] Code; public int Times; public Key Id; }
 
@@ -32,7 +34,7 @@ public static class EffectCatalog
         {
             using var f = File.OpenRead(FileIn(game, one));
             Span<byte> h = stackalloc byte[32];
-            return f.Length > 32 && f.ReadAtLeast(h, 32, false) == 32 && h[..4].SequenceEqual("XC3C"u8) && h[4] == 1 && BinaryPrimitives.ReadUInt32LittleEndian(h[8..]) > 1000;
+            return f.Length > 32 && f.ReadAtLeast(h, 32, false) == 32 && h[..4].SequenceEqual("XC3C"u8) && h[4] == 1 && h[24] >= ListVersion && BinaryPrimitives.ReadUInt32LittleEndian(h[8..]) > 1000;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
@@ -139,6 +141,7 @@ public static class EffectCatalog
                 }
                 "XC3C"u8.CopyTo(head);
                 head[4] = 1;
+                head[24] = ListVersion;
                 BinaryPrimitives.WriteInt32LittleEndian(head.AsSpan(8), list.Count);
                 BinaryPrimitives.WriteInt32LittleEndian(head.AsSpan(12), pairs.Count);
                 hash.GetHashAndReset().AsSpan(0, 8).CopyTo(head.AsSpan(16));
@@ -225,16 +228,18 @@ public static class EffectCatalog
             i += q;
             var packed = d.Slice(i, Math.Min(1 << 22, d.Length - i)).ToArray();
             int n = w.Inflate(ref w.Deep, packed, 1 << 20, out _, 1 << 24);
-            if (n >= Smallest) Scan(w.Deep.AsSpan(0, n), n, all);
+            if (n >= Smallest) Scan(w.Deep.AsSpan(0, n), n, all, 4);
             i += 2; // where a stream ends is not told exactly, and a false start costs nothing
         }
     }
 
     // A block of bytes for whole programs, each kept once. own: the ones that begin after it are for the next piece
-    static void Scan(ReadOnlySpan<byte> b, int own, ConcurrentDictionary<Key, Found> all)
+    // by: how they are aligned. The effect packages keep them at 8 bytes, not 16: until 0.7.1 the 73 geometry programs of
+    // 3's battle effects were passed over for it, and each stopped the game for one to three seconds
+    static void Scan(ReadOnlySpan<byte> b, int own, ConcurrentDictionary<Key, Found> all, int by = 8)
     {
         Span<byte> sha = stackalloc byte[20];
-        for (int o = 0; o < own && o + 176 <= b.Length; o += 16)
+        for (int o = 0; o < own && o + 176 <= b.Length; o += by)
         {
             byte x = b[o];
             if (x != 0x81 && x != 0x82) continue;
@@ -250,7 +255,7 @@ public static class EffectCatalog
             var id = Of(sha);
             if (all.TryGetValue(id, out var had)) Interlocked.Increment(ref had.Times);
             else if (Sound(code)) Interlocked.Increment(ref all.GetOrAdd(id, new Found { Stage = (byte)(stage - 1), Code = code.ToArray(), Id = id }).Times);
-            o += (length & ~15) - 16;
+            o += (length & ~15) - by;
         }
     }
 

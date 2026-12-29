@@ -43,7 +43,7 @@ public sealed partial class Backend
             plan = new ProcessStartInfo(two.ExePath) { WorkingDirectory = two.WorkingDir, UseShellExecute = false, Arguments = two.Arguments };
             foreach (var (k, v) in two.EnvVars) plan.Environment[k] = v;
             string output = Path.Combine(install.ShaderCacheDir, "xc2_shaders.snxs");
-            listed = File.Exists(output);
+            listed = ShaderCatalogBuilder.IsCurrent(output);
             list = (say, ct) => ShaderCatalogBuilder.BuildAsync(Path.Combine(game, "xenoblade2_data"), output, p => say(p.Percent), ct);
         }
         else

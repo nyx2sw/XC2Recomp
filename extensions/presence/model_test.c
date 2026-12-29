@@ -155,6 +155,7 @@ int main(void) {
   track_live_party();
   describe(json, sizeof json);
   assert(strstr(json, "Reino de Uraya · Ruínas de Olethro"));
+  assert(!strstr(json, "large_image")); /* the application's */
   assert(strstr(json, "Rex com Reika · Nv. 99"));
 
   /* 4. Live HUD override: instant switch to Pyra (1001), Roc (1008), MOMO Real (1113) */
@@ -233,6 +234,7 @@ int main(void) {
   describe(json, sizeof json);
   assert(strstr(json, "\"details\":\"Reino de Torna\""));
   assert(strstr(json, "Lora com Jin · Nv. 42"));
+  assert(strstr(json, torna_art) && json[strlen(json) - 1] == '}'); /* its own cover */
 
   /* Vanguard swap to Jin + Lora Rear Guard via HUD Torna Blade ID 1124 (= 17 Lora) */
   put32(hud_obj + HUD_DRV_OFF, 20);

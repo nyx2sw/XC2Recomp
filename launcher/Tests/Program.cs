@@ -831,7 +831,8 @@ try
         var outSnxs = Path.Combine(tempRoot, "test_shaders.snxs");
         var res = ShaderCatalogBuilder.Build(realData, outSnxs, null, CancellationToken.None);
         Assert(File.Exists(outSnxs), "SNXS file created");
-        Assert(res.UniqueShaders > 9000, $"Expected >9000 unique shaders, got {res.UniqueShaders}");
+        Assert(ShaderCatalogBuilder.IsCurrent(outSnxs), "the list says what it covers");
+        Assert(res.UniqueShaders > 12000, $"Expected >12000 unique shaders, got {res.UniqueShaders}");
 
         var header = File.ReadAllBytes(outSnxs).AsSpan(0, 24);
         Assert(Encoding.ASCII.GetString(header.Slice(0, 4)) == "SNXS", "SNXS magic");
@@ -839,7 +840,7 @@ try
         Assert(BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(8, 4)) == (uint)res.UniqueShaders, "SNXS count header matches");
 
         var existingSnxs = Path.Combine(projectRoot, "games", "shader_cache", "xc2_shaders.snxs");
-        if (File.Exists(existingSnxs))
+        if (ShaderCatalogBuilder.IsCurrent(existingSnxs))
         {
             using var fs = File.OpenRead(existingSnxs);
             Span<byte> eh = stackalloc byte[16];

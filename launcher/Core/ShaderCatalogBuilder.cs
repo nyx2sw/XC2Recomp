@@ -112,6 +112,7 @@ public static class ShaderCatalogBuilder
         var wismdas = new List<ArhFileEntry>();
         var wismts = new List<ArhFileEntry>();
         var wimdos = new List<ArhFileEntry>();
+        var scenes = new List<ArhFileEntry>(); // cutscenes and special effects bring programs of their own
 
         foreach (var e in entries)
         {
@@ -119,11 +120,13 @@ public static class ShaderCatalogBuilder
             else if (e.Path.EndsWith(".wismda", StringComparison.OrdinalIgnoreCase)) wismdas.Add(e);
             else if (e.Path.EndsWith(".wismt", StringComparison.OrdinalIgnoreCase)) wismts.Add(e);
             else if (e.Path.EndsWith(".wimdo", StringComparison.OrdinalIgnoreCase)) wimdos.Add(e);
+            else if (IsShaderContainer(e.Path)) scenes.Add(e);
         }
         wishps.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         wismdas.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         wismts.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         wimdos.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        scenes.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
 
         using (var ardStream = new FileStream(ardPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 131072))
         {
@@ -150,7 +153,7 @@ public static class ShaderCatalogBuilder
             }
 
             // Stage 3: Models .wismt + .wimdo
-            int totalModels = wismts.Count + wimdos.Count;
+            int totalModels = wismts.Count + wimdos.Count + scenes.Count;
             Emit("Shaders de modelos (.wismt/.wimdo)", 3, 50, $"Analisando {totalModels:N0} modelos...", force: true);
             for (int i = 0; i < wismts.Count; i++)
             {
@@ -170,6 +173,17 @@ public static class ShaderCatalogBuilder
                     $"Modelos ({wismts.Count + i + 1}/{totalModels}) · {ordered.Count:N0} shaders");
             }
         }
+
+        // The cutscenes and the effects, which the first list (0.7.1 and before) left out: they were compiled as they appeared
+        using (var ardStream = new FileStream(ardPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 131072))
+            for (int i = 0; i < scenes.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var raw = ReadArhPayload(ardStream, 0, scenes[i]);
+                if (raw != null) ExtractFromXbcStream(raw, AddShader);
+                int n = wismts.Count + wimdos.Count + i + 1, all = wismts.Count + wimdos.Count + scenes.Count;
+                Emit("Shaders de modelos (.wismt/.wimdo)", 3, 50 + 28.0 * n / Math.Max(1, all), $"Modelos ({n}/{all}) · {ordered.Count:N0} shaders");
+            }
 
         // Stage 4: Expansions / Torna (.romfs)
         Emit("Expansões e Torna (.romfs)", 4, 80, "Verificando expansões instaladas...", force: true);
@@ -221,7 +235,7 @@ public static class ShaderCatalogBuilder
         header[0] = (byte)'S'; header[1] = (byte)'N'; header[2] = (byte)'X'; header[3] = (byte)'S';
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4, 4), 1u);
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(8, 4), (uint)ordered.Count);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(12, 4), 0u);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(12, 4), ListVersion);
         BinaryPrimitives.WriteUInt64LittleEndian(header.AsSpan(16, 8), catHash);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
@@ -603,7 +617,23 @@ public static class ShaderCatalogBuilder
         }
     }
 
+    /// <summary>What the list covers, kept in the file: an older one is made again.</summary>
+    const uint ListVersion = 1; // 1: cutscenes (.evpa) and effects (.wiefb) too
+
+    public static bool IsCurrent(string path)
+    {
+        try
+        {
+            using var f = File.OpenRead(path);
+            Span<byte> h = stackalloc byte[24];
+            return f.ReadAtLeast(h, 24, false) == 24 && h[..4].SequenceEqual("SNXS"u8) && BinaryPrimitives.ReadUInt32LittleEndian(h[12..]) >= ListVersion;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     static bool IsShaderContainer(string path) =>
+        path.EndsWith(".evpa", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".wiefb", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".wishp", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".wismt", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".wismda", StringComparison.OrdinalIgnoreCase) ||
