@@ -27,6 +27,9 @@ public static class Fsr4Files
     public static bool Picked(string? upscale) => upscale?.StartsWith("fsr4", StringComparison.Ordinal) == true;
     public static bool Ready(string folder) => Files.All(f => new FileInfo(Path.Combine(folder, f.Name)) is { Exists: true } i && i.Length == f.Size);
 
+    /// <summary>The engine's own question, by name alone: with both beside it, it opens an AMD card with what FSR 4 needs.</summary>
+    public static bool Beside(string folder) => Files.All(f => File.Exists(Path.Combine(folder, f.Name)));
+
     static bool Same(string file, string sha)
     {
         using var s = File.OpenRead(file);

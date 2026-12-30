@@ -1819,6 +1819,29 @@ try
         Reject<OperationCanceledException>(()=>EffectPreparer.Run(game,plan,true,(_,_)=>Task.CompletedTask,_=>{},stop.Token).GetAwaiter().GetResult());
         Assert(EffectPreparer.Needed(game,engine),"stopped counts as done");
     });
+    Check("FSR 4 arriving after the effects were prepared asks for them again, once", () =>
+    {
+        string game=Path.Combine(tempRoot,"effects-fsr4"), runtime=Path.Combine(game,"runtime"), cache=Path.Combine(game,"shader_cache"); Directory.CreateDirectory(runtime); Directory.CreateDirectory(cache);
+        string engine=Path.Combine(runtime,OperatingSystem.IsWindows() ? "cmd.exe" : "true"), upscaler=Path.Combine(runtime,"amd_fidelityfx_upscaler_vk.dll"), loader=Path.Combine(runtime,"amd_fidelityfx_loader_vk.dll"), stamp=Path.Combine(cache,"xc3_catalog.stamp");
+        File.Copy(OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory,"cmd.exe") : "/bin/true",engine,true);
+        var plan=new System.Diagnostics.ProcessStartInfo(engine){WorkingDirectory=runtime,UseShellExecute=false,Arguments="/c echo prepare 1 1"};
+        void Prepare(Action<double>? say=null)=>EffectPreparer.Run(game,plan,true,(_,_)=>Task.CompletedTask,say ?? (_=>{}),CancellationToken.None).GetAwaiter().GetResult();
+        Prepare(); File.WriteAllText(stamp,"x");
+        Assert(!EffectPreparer.Needed(game,engine),"prepared without it");
+        File.WriteAllText(upscaler,"x");
+        Assert(!EffectPreparer.Needed(game,engine),"one file alone is no FSR 4");
+        File.WriteAllText(loader,"x");
+        Assert(EffectPreparer.Needed(game,engine),"FSR 4 arrived");
+        Prepare();
+        Assert(!File.Exists(stamp),"the engine would skip its list");
+        Assert(!EffectPreparer.Needed(game,engine),"asked again with it");
+        File.WriteAllText(stamp,"x"); File.SetLastWriteTimeUtc(engine,DateTime.UtcNow.AddMinutes(3)); Prepare();
+        Assert(File.Exists(stamp),"another engine alone keeps the notes");
+        File.Delete(loader);
+        Assert(EffectPreparer.Needed(game,engine),"FSR 4 left");
+        Prepare(p=>{ if(p>=100) File.WriteAllText(loader,"x"); }); // it arrives while the engine works
+        Assert(EffectPreparer.Needed(game,engine),"arrived halfway and counted as done");
+    });
     Check("Each game has its own place in the Steam library", () =>
     {
         string root=Path.Combine(tempRoot,"steam-three"), config=Path.Combine(root,"userdata","77","config"), list=Path.Combine(config,"shortcuts.vdf"), picture=Path.Combine(tempRoot,"cover.png");

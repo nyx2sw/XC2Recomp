@@ -15,15 +15,19 @@ namespace XC2.Core;
 public static class EffectPreparer
 {
     const string Mark = "prepared.txt", Version = "1";
+    const string Four = "|fsr4";
     const long Room = 4L << 30; // the list, and what the driver keeps for itself
 
     public static string Folder(string game) => Path.Combine(game, "shader_cache");
 
-    /// <summary>What the work was done for: this engine, on this card, with this driver.</summary>
+    /// <summary>
+    /// What the work was done for: this engine, on this card, with this driver, and with or without FSR 4: its libraries
+    /// change how the engine opens the card, and AMD's driver may not take what was compiled the other way.
+    /// </summary>
     static string Key(string engine)
     {
         var f = new FileInfo(engine);
-        return string.Create(CultureInfo.InvariantCulture, $"{Version}|{f.Length}|{f.LastWriteTimeUtc.Ticks}|{Card()}");
+        return string.Create(CultureInfo.InvariantCulture, $"{Version}|{f.Length}|{f.LastWriteTimeUtc.Ticks}|{Card()}{(Fsr4Files.Beside(f.DirectoryName!) ? Four : "")}");
     }
 
     static string Card()
@@ -60,6 +64,14 @@ public static class EffectPreparer
         catch (Exception e) { LauncherLog.Write("effects needed: " + e.Message); return false; }
     }
 
+    /// <summary>FSR 4 came or went since the last time: the engine's own notes of what it already compiled do not count.</summary>
+    static void Again(string game, string key)
+    {
+        string mark = Path.Combine(Folder(game), Mark);
+        if (!File.Exists(mark) || File.ReadLines(mark).FirstOrDefault() is not { } old || old.EndsWith(Four, StringComparison.Ordinal) == key.EndsWith(Four, StringComparison.Ordinal)) return;
+        foreach (string stamp in new[] { "vk_precompile.stamp", "xc1_catalog.stamp", "xc3_catalog.stamp" }) File.Delete(Path.Combine(Folder(game), stamp));
+    }
+
     /// <summary>
     /// list: writes the list when it is not there, saying from 0 to 100. plan: how the game itself opens, so that the
     /// effects are compiled as it will ask for them. say: from 0 to 100 for both parts together.
@@ -67,7 +79,7 @@ public static class EffectPreparer
     public static async Task Run(string game, ProcessStartInfo plan, bool listed, Func<Action<double>, CancellationToken, Task> list, Action<double> say, CancellationToken ct, Action? ready = null)
     {
         var clock = Stopwatch.StartNew();
-        string engine = plan.FileName, note = "ok";
+        string engine = plan.FileName, note = "ok", key = Key(engine);
         double from = 0;
         Directory.CreateDirectory(Folder(game));
         try
@@ -84,6 +96,8 @@ public static class EffectPreparer
             info.Environment.Clear();
             foreach (var (k, v) in plan.Environment) info.Environment[k] = v;
             info.Environment["SNX_PREPARE"] = "1";
+            key = Key(engine); // as the engine finds it now: FSR 4 may arrive while it works, and that is another preparation
+            Again(game, key);
             using var process = Process.Start(info) ?? throw new InvalidOperationException("the engine did not start");
             try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             using var stop = ct.Register(() => { try { process.Kill(true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } });
@@ -105,7 +119,7 @@ public static class EffectPreparer
             LauncherLog.Write("effects: " + e);
             note = "failed: " + e.Message.ReplaceLineEndings(" ");
         }
-        File.WriteAllText(Path.Combine(Folder(game), Mark), Key(engine) + "\n" + note + "\n", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(Folder(game), Mark), key + "\n" + note + "\n", new UTF8Encoding(false));
         LauncherLog.Write($"effects: {note} in {clock.Elapsed.TotalSeconds:0} s, {game}");
     }
 }
