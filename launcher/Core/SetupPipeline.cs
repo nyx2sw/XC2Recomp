@@ -64,7 +64,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
     [
         "libc++.dll", "libffi-8.dll", "libiconv-2.dll", "libLLVM-23.dll",
         "libunwind.dll", "libxml2-16.dll", "libzstd.dll", "zlib1.dll",
-        "snx_dlss.dll", "nvngx_dlss.dll"
+        "snx_dlss.dll", "nvngx_dlss.dll", "prompts.bin"
     ];
 
     public string StatusName => "Pipeline Nativo First-Run (.nup SHA-256 + RomFS DLC + Recompilação AOT)";
@@ -518,6 +518,7 @@ public sealed class NativeSetupPipeline : ISetupPipeline
         sb.AppendLine("show_fps=0");
         sb.AppendLine();
         sb.AppendLine("[Input]");
+        sb.AppendLine("controller_prompts=auto");
         sb.AppendLine("amiibo=0");
         sb.AppendLine();
         sb.AppendLine("[Network]");

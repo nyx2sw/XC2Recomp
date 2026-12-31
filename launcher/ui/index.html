@@ -35,7 +35,26 @@
       </div>
       <section class="page3" id="tr-sheet" hidden></section>
     </section>
-    <button type="button" id="tr-update" data-op="update" hidden><b></b><span id="tr-update-say"></span><em id="tr-update-do">Atualizar agora</em></button>
+    <button type="button" id="tr-update" data-op="update" hidden><b></b><span id="tr-update-say"></span><em id="tr-update-do">Ver novidades</em></button>
+    <div class="upd-modal" id="tr-update-modal" role="dialog" aria-modal="true" aria-labelledby="tr-upd-title" hidden>
+      <div class="upd-card">
+        <div class="upd-head">
+          <div><h2 id="tr-upd-title">Novidades da atualização</h2><p id="tr-upd-ver" data-raw></p></div>
+          <button type="button" class="upd-x" data-op="updateClose" aria-label="Fechar">×</button>
+        </div>
+        <div class="upd-notes scroll" id="tr-upd-notes" data-raw></div>
+        <div class="upd-prog" id="tr-upd-prog" hidden>
+          <div class="progress-head"><strong id="tr-upd-stage">Preparando…</strong><span id="tr-upd-pct" data-raw>0%</span></div>
+          <div class="track"><div id="tr-upd-fill"></div></div>
+          <small id="tr-upd-detail" data-raw></small>
+        </div>
+        <div class="upd-foot">
+          <button type="button" class="btn main" id="tr-upd-apply" data-op="updateApply">Atualizar agora</button>
+          <button type="button" class="btn" id="tr-upd-cancel" data-op="updateCancel" hidden>Cancelar</button>
+          <button type="button" class="link" id="tr-upd-close" data-op="updateClose">Depois</button>
+        </div>
+      </div>
+    </div>
     <button type="button" class="select" id="tr-lang" data-op="lang" aria-haspopup="listbox" title="Idioma"><span id="tr-lang-name" data-raw></span></button>
     <button type="button" class="tool square" id="tr-music" data-op="music" tabindex="-1" hidden><svg class="i" aria-hidden="true"><use id="tr-music-icon" href="#i-sound"/></svg></button>
     <div class="toast" id="tr-toast" role="status" hidden></div>
@@ -230,6 +249,10 @@
                 <div class="opt-ctrl"><select id="iniLanguage" data-f><option value="1">Inglês (US)</option><option value="12">Inglês (UK)</option><option value="0">Japonês</option><option value="5">Espanhol</option><option value="2">Francês</option><option value="3">Alemão</option><option value="4">Italiano</option><option value="17">Português (Brasil)</option></select></div>
               </div>
               <div class="row opt-row">
+                <div class="opt-label"><strong>Ícones do controle</strong><span class="hint">Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.</span></div>
+                <div class="opt-ctrl"><select id="iniPrompts" data-f><option value="auto">Automático</option><option value="switch">Nintendo Switch</option><option value="playstation">PlayStation</option><option value="xbox">Xbox</option></select></div>
+              </div>
+              <div class="row opt-row">
                 <div class="opt-label"><strong>Amiibo virtual</strong><span class="hint">Para usar, abra Sistema › amiibo dentro do jogo.</span></div>
                 <div class="opt-ctrl"><select id="iniAmiibo" data-f><option value="0">Desativado</option><option value="1">Pyra</option><option value="2">Mythra</option><option value="3">Shulk (Xenoblade 1)</option><option value="4">Noah (Xenoblade 3)</option><option value="5">Mio (Xenoblade 3)</option></select></div>
               </div>
@@ -240,6 +263,10 @@
               <div class="row opt-row">
                 <div class="opt-label"><strong>Atividade no Discord</strong><span class="hint">Mostra no seu perfil a região, o personagem e o tempo de jogo.</span></div>
                 <div class="opt-ctrl"><label class="switch"><input type="checkbox" id="iniDiscord" data-f><span></span></label></div>
+              </div>
+              <div class="row opt-row">
+                <div class="opt-label"><strong>Silenciar em segundo plano</strong><span class="hint">Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.</span></div>
+                <div class="opt-ctrl"><label class="switch"><input type="checkbox" id="iniMuteUnfocused" data-f><span></span></label></div>
               </div>
             </div>
             <div class="spane" data-spane="launcher">
@@ -305,7 +332,8 @@
               <dl class="facts" id="integrityGrid"></dl>
               <div class="group-head"><h2>Registro</h2>
                 <span class="actions"><span class="tabs small" id="logTabs"><button type="button" class="on" data-log="gameLog" data-f>Jogo</button><button type="button" data-log="fidelity" data-f>Comparação</button><button type="button" data-log="launcherLog" data-f>Launcher</button></span>
-                <button class="link" id="sysCopyReportBtn" type="button" data-f>Copiar diagnóstico</button></span></div>
+                <button class="link" id="sysCopyReportBtn" type="button" data-f>Copiar diagnóstico</button>
+                <button class="link" id="sysExportDiagBtn" type="button" data-f>Exportar diagnóstico (.zip)</button></span></div>
               <pre class="log" id="logViewer" data-raw></pre>
             </div>
           </div>

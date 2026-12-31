@@ -7,7 +7,7 @@
   const num=id=>ids.indexOf(id);
   const titles={};
   let selected='xc2', displayed='xc2', page='shelf', entered=false, initial=true, busy=false;
-  let noticeTimer, pad=false, guardPad=false, lastHeld=[], nextMove=0, lastX, lastY;
+  let noticeTimer, pad=false, lastGp=null, guardPad=false, lastHeld=[], nextMove=0, lastX, lastY;
   let editing=null, panel='', saveList=[], pendingOpen='', previousAction='', unsent=false, refreshRunning, tab=0;
   const all=(container,query)=>Array.from(container.querySelectorAll(query));
   const cover=id=>$('tr-'+id);
@@ -50,8 +50,9 @@
   function hints(){
     const key=(op,k,label)=>'<button type="button" tabindex="-1" data-op="'+op+'"><kbd>'+k+'</kbd><span>'+label+'</span></button>';
     const t=titles[selected], full=panel==='settings'&&editing&&t?.controls&&!t.running;
+    const g=pad?(window.padGlyphs?.(lastGp,t?.controllerPrompts)||{y:'Y',b:'B'}):null;
     $('tr-keys').innerHTML=page!=='detail'||!panel?'':
-      (panel==='saves'?key('saveFolder',pad?'Y':'O','Abrir pasta'):'')+(full?key('mae',pad?'Y':'R','Voltar ao recomendado'):'')+key('home',pad?'B':'Esc','Voltar');
+      (panel==='saves'?key('saveFolder',g?g.y:'O','Abrir pasta'):'')+(full?key('mae',g?g.y:'R','Voltar ao recomendado'):'')+key('home',g?g.b:'Esc','Voltar');
   }
   function view(name){
     page=name;
@@ -275,7 +276,7 @@
     ['Tela',['window','output_resolution','dynamic_resolution','scene_distance','hidden_scenery','fps','sync','latency','counter']],
     ['Upscaling',['upscale','resolution','dlss_preset','upscale_sharpness','upscale_mip_bias','anisotropy']],
     ['Cor e HDR',['contact_light','sun_rays','clouds','tonemap','bloom_mode','hdr','hdr_peak_nits','hdr_paper_white']],
-    ['Sistema',['text','music','volume','discord_presence','minimize']]
+    ['Sistema',['text','controller_prompts','battle_voice_volume','chain_attack_music','mute_unfocused','music','volume','discord_presence','minimize']]
   ];
   const providers={
     auto:'Automático',off:'Desligado',dlss_native:'DLAA · Nativo',dlss_quality:'DLSS · Qualidade',
@@ -312,6 +313,10 @@
     hdr_paper_white:['Branco de referência','Controla o brilho de referência da interface e do conteúdo SDR em HDR.'],
     discord_presence:['Atividade no Discord','Mostra no seu perfil a capa, a campanha e o tempo de jogo.'],
     text:['Tradução em português','Português com os nomes ocidentais, como Teach e Juniper, ou os japoneses, como Shidou e Yuzuriha.'],
+    controller_prompts:['Ícones do controle','Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.'],
+    battle_voice_volume:['Vozes de batalha','Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.'],
+    chain_attack_music:['Música do Ataque em Cadeia','Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.'],
+    mute_unfocused:['Silenciar em segundo plano','Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.'],
     music:['Música','A trilha é lida da sua cópia do jogo.'],
     volume:['Volume','Vale para a música e os sons da interface.'],
     minimize:['Minimizar ao jogar','Recolhe o launcher quando o jogo abre.']
@@ -328,14 +333,19 @@
     bloom_mode:{native:'Original',physical:'Físico'},
     output_resolution:{auto:'Automática',desktop:'Área de trabalho'},
     text:{'pt-br':'Nomes ocidentais','pt-br-jp':'Nomes japoneses',off:'Desligada'},
+    controller_prompts:{auto:'Automático',switch:'Nintendo Switch',playstation:'PlayStation',xbox:'Xbox'},
     volume:{off:'Mudo',low:'Baixo',med:'Médio',high:'Alto'},
     anisotropy:{'0':'Original'},upscale_mip_bias:{auto:'Automático'}
   };
-  const OWN=['minimize','music','volume','text']; // kept by the launcher, not by the game: they can change at any time
+  const OWN=['minimize','music','volume','text','controller_prompts','battle_voice_volume','mute_unfocused','chain_attack_music']; // kept by the launcher or live-reloaded by the game: they can change at any time
   const cloneVideo=v=>v?{...v,graphics:{...v.graphics}}:null;
   function valueOf(key,v=editing){
     if(key==='minimize')return titles[selected].minimize?'1':'0';
     if(key==='text')return titles[selected].text??null;
+    if(key==='controller_prompts')return titles[selected].controllerPrompts??null;
+    if(key==='battle_voice_volume')return titles[selected].battleVoice??null;
+    if(key==='mute_unfocused')return titles[selected].muteUnfocused??null;
+    if(key==='chain_attack_music')return titles[selected].chainAttackMusic??null;
     if(OWN.includes(key)){const m=heard();return selected==='xc2'||!m?.tracks.length?null:key==='volume'?m.level:!m.on||m.level==='off'?'':(m.tracks.find(t=>t.id===m.track)||m.tracks[0]).id;}
     return fields[key]?v?.[key]:v?.graphics?.[key];
   }
@@ -352,6 +362,7 @@
   function optionText(key,v){
     if(key==='minimize')return v==='1'?'Sim':'Não';
     if(key==='music')return tune().tracks.find(t=>t.id===v)?.title||'Desligada';
+    if(key==='battle_voice_volume')return v==='0'?'Mudo':v+'%';
     if(fields[key])return fields[key][1].find(x=>x[0]===v)?.[1]??v;
     if(key==='text'&&selected==='de'&&v==='pt-br')return 'Português';
     if(labels[key]?.[v])return labels[key][v];
@@ -369,6 +380,9 @@
     if(key==='minimize')return ['0','1'];
     if(key==='music')return ['',...tune().tracks.map(t=>t.id)];
     if(key==='text')return titles[selected].texts||[];
+    if(key==='controller_prompts')return ['auto','switch','playstation','xbox'];
+    if(key==='battle_voice_volume'){const base=['0','10','20','30','40','50','60','70','80','90','100'], now=valueOf(key); return now!=null&&!base.includes(now)?[...base,now].sort((a,b)=>+a-+b):base;}
+    if(key==='mute_unfocused'||key==='chain_attack_music')return ['0','1'];
     if(key==='volume')return ['off','low','med','high'];
     if(key==='resolution'){
       const now=valueOf(key), kept=titles[selected].video?.graphics, mode=valueOf('upscale');
@@ -398,6 +412,10 @@
     if(key==='music'){setMusic(value?{on:true,track:value}:{on:false});return;}
     if(key==='volume'){setMusic({level:value});return;}
     if(key==='text'){request('text',{id:selected,value});return;}
+    if(key==='controller_prompts'){request('controllerPrompts',{id:selected,value});return;}
+    if(key==='battle_voice_volume'){request('battleVoice',{value});return;}
+    if(key==='mute_unfocused'){request('muteUnfocused',{id:selected,value});return;}
+    if(key==='chain_attack_music'){request('chainAttackMusic',{value});return;}
     if(!editing||!choices(key).includes(value)||value===valueOf(key)||titles[selected].running||inactive(key))return;
     let notice='';
     if(key==='upscale'){
@@ -460,7 +478,9 @@
     const rows=(full?tabs[tab][1]:OWN).map(k=>optionRow(k,t)).join('')+
       (system?'<div class="r3 tall"><span>Pasta do jogo<small data-raw>'+esc(t.folder||'—')+'</small></span><span class="acts">'+
         (t.installed?'<button type="button" class="b3" data-op="folder">Abrir pasta</button>':'')+
-        (t.running?'':'<button type="button" class="b3" data-op="locate">'+(t.installed?'Trocar pasta':'Localizar jogo')+'</button>')+'</span></div>'+(t.installed?outsideRows():''):'');
+        (t.running?'':'<button type="button" class="b3" data-op="locate">'+(t.installed?'Trocar pasta':'Localizar jogo')+'</button>')+'</span></div>'+
+        '<div class="r3 tall"><span>Diagnóstico<small>Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.</small></span><span class="acts"><button type="button" class="b3" data-op="diagZip">Exportar .zip</button></span></div>'+
+        (t.installed?outsideRows():''):'');
     page3.innerHTML=ribbon('Configurações')+'<nav class="cats3" aria-label="Categorias">'+cats+'</nav>'+band(name)+
       '<div class="rows3 scroll" id="tr-list">'+(t.installed&&!editing&&(selected==='xc3'||t.controls)?'<p class="empty">Não foi possível ler o INI. Confira a instalação.</p>':'')+rows+(full&&tab===1?dlssRow():'')+'</div><p class="say3" id="tr-guide"></p>';
   }
@@ -500,6 +520,37 @@
     if(panel){const from=panel;if(from==='guide')guiding=false;show('');$('tr-actions').querySelector('[data-page="'+from+'"]')?.focus({preventScroll:true});}
     else if(page==='detail')toShelf();
   }
+  function syncUpdateModal(){
+    const m=newer, modal=$('tr-update-modal');
+    if(!m||!modal)return;
+    $('tr-upd-title').textContent=I18N.t('Novidades da atualização');
+    $('tr-upd-ver').textContent=(m.current?'v'+m.current+' → ':'')+m.tag;
+    $('tr-upd-notes').innerHTML=window.formatReleaseNotes?window.formatReleaseNotes(m.notes||''):esc(m.notes||'');
+    const prog=$('tr-upd-prog');
+    prog.hidden=!m.applying;
+    if(m.applying){
+      $('tr-upd-stage').textContent=m.stage?I18N.t(m.stage):I18N.t('Atualizando…');
+      $('tr-upd-pct').textContent=(m.percent||0)+'%';
+      $('tr-upd-fill').style.width=(m.percent||0)+'%';
+      $('tr-upd-detail').textContent=m.detail||'';
+    }
+    const applyBtn=$('tr-upd-apply'), cancelBtn=$('tr-upd-cancel');
+    applyBtn.disabled=!!m.applying;
+    applyBtn.hidden=!!m.applying;
+    cancelBtn.hidden=!m.applying;
+  }
+  function openUpdateModal(){
+    if(!newer)return;
+    syncUpdateModal();
+    $('tr-update-modal').hidden=false;
+    ($('tr-upd-apply').hidden?$('tr-upd-close'):$('tr-upd-apply')).focus({preventScroll:true});
+  }
+  function closeUpdateModal(){
+    const modal=$('tr-update-modal');
+    if(!modal||modal.hidden)return;
+    modal.hidden=true;
+    $('tr-update')?.focus({preventScroll:true});
+  }
   function act(op,b){
     switch(op){
       case 'lang':chooseLang();break;
@@ -507,10 +558,14 @@
       case 'music':setMusic({on:$('tr-music-icon').getAttribute('href')==='#i-mute'});break;
       case 'home':back();break;
       case 'play':case 'locate':request(op);break;
-      case 'update':b.disabled=true;cmd('update.apply');clearTimeout(act.u);act.u=setTimeout(()=>{if(!newer?.applying)b.disabled=false;},4000);break;
+      case 'update':openUpdateModal();break;
+      case 'updateApply':b.disabled=true;cmd('update.apply');clearTimeout(act.u);act.u=setTimeout(()=>{if(!newer?.applying)b.disabled=false;},4000);break;
+      case 'updateCancel':cmd('update.cancel');break;
+      case 'updateClose':closeUpdateModal();break;
       case 'steamAdd':steamPictures(selected).catch(()=>({})).then(pictures=>request('steamAdd',{user:b.dataset.user,pictures}));break;
       case 'steamRemove':request(op,{user:b.dataset.user});break;
       case 'shortcut':request(op);break;
+      case 'diagZip':request(op);break;
       case 'prepareSkip':post({t:'collection',action:op,id:selected});break;
       case 'folder':request('open',{what:'folder'});break;
       case 'setupPick':case 'setupTarget':request(op);break;
@@ -541,12 +596,13 @@
     if(m.t==='dlss3'){starter.dlss=m.at;const x=$('tr-dlss');if(x)x.textContent=m.at;return;}
     if(m.t==='open'){pendingOpen='';if(page==='shelf'){Palco.skip();}if(!(page==='detail'&&selected===m.id)&&!(page==='xc2'&&m.id==='xc2')){choose(m.id,false);openTitle(m.id);}return;}
     if(m.t==='update'){
-      newer=m;const b=$('tr-update');b.hidden=false;b.disabled=m.applying;
-      $('tr-update-say').textContent=m.applying?'Atualizando…':'Nova versão '+m.tag;
-      const does=$('tr-update-do');if(m.applying){does.dataset.raw='';does.textContent=m.percent+'%';}else{delete does.dataset.raw;does.textContent='Atualizar agora';}
+      newer=m;const b=$('tr-update');b.hidden=false;b.disabled=false;
+      $('tr-update-say').textContent=m.applying?I18N.t('Atualizando…'):I18N.t('Nova versão')+' '+m.tag;
+      const does=$('tr-update-do');if(m.applying){does.dataset.raw='';does.textContent=m.percent+'%';}else{delete does.dataset.raw;does.textContent=I18N.t('Ver novidades');}
+      if(!$('tr-update-modal').hidden)syncUpdateModal();
       return;
     }
-    if(m.t==='toast'&&m.error&&!root.hidden&&newer&&!newer.applying){showMessage(m.text,true);$('tr-update').disabled=false;return;}
+    if(m.t==='toast'&&m.error&&!root.hidden&&newer&&!newer.applying){showMessage(m.text,true);$('tr-update').disabled=false;$('tr-upd-apply').disabled=false;return;}
     if(m.t==='prepare'){
       const was=preparing[m.id];preparing[m.id]=m.run?m:null;
       if(m.id==='xc2')window.renderPreparing?.(preparing.xc2);
@@ -595,8 +651,9 @@
   }
   window.chrome?.webview?.addEventListener('message',ev=>receive(typeof ev.data==='string'?JSON.parse(ev.data):ev.data));
   root.addEventListener('click',e=>{
+    if(e.target===$('tr-update-modal')){closeUpdateModal();return;}
     const b=e.target.closest('button');
-    if(page==='shelf'&&b?.id!=='tr-lang'&&Palco.skip())return;
+    if(page==='shelf'&&b?.id!=='tr-lang'&&b?.id!=='tr-update'&&!b?.closest('#tr-update-modal')&&Palco.skip())return;
     if(!b||b.disabled)return;
     if(b.dataset.game)openTitle(e.detail?displayed:b.dataset.game);
     else if(b.dataset.page!==undefined)show(b.dataset.page);
@@ -650,6 +707,7 @@
   }
   window.addEventListener('keydown',e=>{
     if(page==='xc2'||document.hidden||e.altKey||e.ctrlKey||e.metaKey)return;
+    if(!$('tr-update-modal').hidden){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeUpdateModal();}return;}
     if(pad){pad=false;hints();}
     if(e.key==='Tab')return;
     const prevent=()=>{e.preventDefault();e.stopImmediatePropagation();};
@@ -674,8 +732,10 @@
     guardPad=false;lastHeld=[];return false;
   };
   window.libraryPad=gp=>{
+    lastGp=gp||null;
     if(!gp){lastHeld=[];guardPad=false;return;}
     if(window.libraryRelease(gp)||root.classList.contains('in-game'))return;
+    if(!$('tr-update-modal').hidden){if(gp.buttons[1]?.pressed){closeUpdateModal();guardPad=true;}return;}
     const push=i=>gp.buttons[i]?.pressed;
     const held=[push(14)||gp.axes[0]<-.58,push(15)||gp.axes[0]>.58,push(12)||gp.axes[1]<-.58,push(13)||gp.axes[1]>.58,push(0),push(1),push(4),push(5),push(3)];
     const t=performance.now();

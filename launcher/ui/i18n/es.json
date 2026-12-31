@@ -917,5 +917,22 @@
 "Abre o jogo direto.": "Abre el juego directamente.",
 "Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "Descargando FSR 4 de AMD (36 MB). Mientras tanto, el juego usa FSR 3.1.",
 "FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4 instalado. Se aplica la próxima vez que se abra el juego.",
-"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "No se pudo descargar FSR 4. El juego sigue con FSR 3.1. Comprueba Internet y elige FSR 4 de nuevo."
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "No se pudo descargar FSR 4. El juego sigue con FSR 3.1. Comprueba Internet y elige FSR 4 de nuevo.",
+"Vozes de batalha": "Voces de combate",
+"Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.": "Volumen de las voces durante el combate. Las escenas, la exploración y los menús no cambian. Se puede ajustar con el juego abierto.",
+"Silenciar em segundo plano": "Silenciar en segundo plano",
+"Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.": "Silencia el audio del juego cuando la ventana pierde el foco. Se puede ajustar con el juego abierto.",
+"Música do Ataque em Cadeia": "Música del Ataque en Cadena",
+"Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.": "Desactivado mantiene la música de combate durante el Ataque en Cadena. Se puede ajustar con el juego abierto.",
+"Exportar diagnóstico (.zip)": "Exportar diagnóstico (.zip)",
+"Diagnóstico": "Diagnóstico",
+"Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.": "Guarda registros, ajustes e información del PC en un archivo .zip, sin partidas guardadas.",
+"Exportar .zip": "Exportar .zip",
+"Escolher onde salvar o diagnóstico": "Elegir dónde guardar el diagnóstico",
+"Diagnóstico salvo.": "Diagnóstico guardado.",
+"Ícones do controle": "Iconos del mando",
+"Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.": "Estilo de los botones en pantalla. Automático sigue el mando conectado. Se puede cambiar con el juego abierto.",
+"Ver novidades": "Ver novedades",
+"Novidades da atualização": "Novedades de la actualización",
+"Sem notas para esta versão.": "Sin notas para esta versión."
 }

@@ -12,7 +12,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
-    <Version>0.7.4</Version>
+    <Version>0.7.5</Version>
     <Product>Xenoblade Chronicles Collection</Product>
     <Deterministic>true</Deterministic>
     <!-- A program that mostly waits: one quiet collector that keeps little, instead of several that keep a lot -->
@@ -54,6 +54,7 @@
     <EmbeddedResource Include="../support/xc1/**/*" Condition="'$(Xc2Linux)' != 'true'" LogicalName="xc1/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../support/xc3/pc_ui/*" Condition="'$(Xc2Linux)' != 'true'" LogicalName="xc3/pc_ui/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../support/xc3-linux/pc_ui/*" Condition="'$(Xc2Linux)' == 'true'" LogicalName="xc3/pc_ui/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../support/prompts.bin" Condition="Exists('../support/prompts.bin')" LogicalName="prompts.bin" />
   </ItemGroup>
   <ItemGroup Condition="'$(OriginalMenuOverlayDir)' != ''">
     <EmbeddedResource Include="$(OriginalMenuOverlayDir)/base_archive.txt" LogicalName="pc_ui/original_menu/base_archive.txt" />

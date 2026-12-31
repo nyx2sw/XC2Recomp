@@ -917,5 +917,22 @@
 "Abre o jogo direto.": "ゲームを直接起動します。",
 "Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "AMDからFSR 4をダウンロードしています（36 MB）。完了するまではFSR 3.1を使います。",
 "FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4をインストールしました。次回のゲーム起動から有効になります。",
-"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4をダウンロードできませんでした。ゲームはFSR 3.1のままです。接続を確認して、もう一度FSR 4を選んでください。"
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4をダウンロードできませんでした。ゲームはFSR 3.1のままです。接続を確認して、もう一度FSR 4を選んでください。",
+"Vozes de batalha": "戦闘ボイス",
+"Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.": "戦闘中のキャラクターボイスの音量です。イベント、フィールド、メニューの音声は変わりません。ゲーム起動中でも変更できます。",
+"Silenciar em segundo plano": "バックグラウンドでミュート",
+"Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.": "ウィンドウが非アクティブのときゲームの音声をミュートします。ゲーム起動中でも変更できます。",
+"Música do Ataque em Cadeia": "チェインアタックBGM",
+"Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.": "オフにすると、チェインアタック中も戦闘BGMのまま再生されます。ゲーム起動中でも変更できます。",
+"Exportar diagnóstico (.zip)": "診断データを書き出す (.zip)",
+"Diagnóstico": "診断データ",
+"Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.": "ログ、設定、PC情報を.zipに保存します（セーブデータは含まれません）。",
+"Exportar .zip": ".zipを書き出す",
+"Escolher onde salvar o diagnóstico": "診断データの保存先を選択",
+"Diagnóstico salvo.": "診断データを保存しました。",
+"Ícones do controle": "コントローラーアイコン",
+"Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.": "ゲーム画面に表示するボタンアイコンの種類です。自動は接続中のコントローラーに合わせます。ゲーム起動中でも変更できます。",
+"Ver novidades": "更新内容を見る",
+"Novidades da atualização": "アップデートの更新内容",
+"Sem notas para esta versão.": "このバージョンの更新内容はありません。"
 }

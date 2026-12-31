@@ -917,5 +917,22 @@
 "Abre o jogo direto.": "Öffnet das Spiel direkt.",
 "Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "FSR 4 wird von AMD heruntergeladen (36 MB). Bis dahin nutzt das Spiel FSR 3.1.",
 "FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4 installiert. Es gilt ab dem nächsten Spielstart.",
-"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4 konnte nicht heruntergeladen werden. Das Spiel bleibt bei FSR 3.1. Prüfe das Internet und wähle FSR 4 erneut."
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4 konnte nicht heruntergeladen werden. Das Spiel bleibt bei FSR 3.1. Prüfe das Internet und wähle FSR 4 erneut.",
+"Vozes de batalha": "Kampfstimmen",
+"Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.": "Lautstärke der Stimmen im Kampf. Zwischensequenzen, Erkundung und Menüs bleiben unverändert. Kann auch bei laufendem Spiel geändert werden.",
+"Silenciar em segundo plano": "Im Hintergrund stummschalten",
+"Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.": "Schaltet den Spielton stumm, wenn das Fenster den Fokus verliert. Kann auch bei laufendem Spiel geändert werden.",
+"Música do Ataque em Cadeia": "Angriffsketten-Musik",
+"Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.": "Wenn ausgeschaltet, läuft die Kampfmusik während der Angriffskette weiter. Kann auch bei laufendem Spiel geändert werden.",
+"Exportar diagnóstico (.zip)": "Diagnose exportieren (.zip)",
+"Diagnóstico": "Diagnose",
+"Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.": "Speichert Protokolle, Einstellungen und PC-Infos als .zip-Datei, ohne Spielstände.",
+"Exportar .zip": "Als .zip exportieren",
+"Escolher onde salvar o diagnóstico": "Speicherort für Diagnose wählen",
+"Diagnóstico salvo.": "Diagnose gespeichert.",
+"Ícones do controle": "Controller-Symbole",
+"Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.": "Tastensymbole im Spiel. Automatisch richtet sich nach dem verbundenen Controller. Kann auch bei laufendem Spiel geändert werden.",
+"Ver novidades": "Neuigkeiten",
+"Novidades da atualização": "Update-Hinweise",
+"Sem notas para esta versão.": "Keine Hinweise für diese Version."
 }

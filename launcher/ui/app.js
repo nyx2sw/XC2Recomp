@@ -742,6 +742,7 @@ function renderSettings() {
     amiiboSel.options[1].textContent = jpNames ? 'Homura' : 'Pyra';
     amiiboSel.options[2].textContent = jpNames ? 'Hikari' : 'Mythra';
   }
+  setSelect('iniPrompts', ini['Input.controller_prompts'] || 'auto');
   setSelect('iniAmiibo', ini['Input.amiibo'] || '0');
   setSelect('iniAnisotropy', ini['Graphics.anisotropy'] || '0');
   setSelect('iniSharpness', ini['Graphics.upscale_sharpness'] || '0.1');
@@ -757,6 +758,7 @@ function renderSettings() {
   $('iniShowFps').checked = (ini['Performance.show_fps'] ?? '0') === '1';
   $('iniDocked').checked = (ini['Display.docked'] ?? '1') !== '0';
   $('iniDiscord').checked = (ini['Network.discord_presence'] ?? '1') !== '0';
+  if ($('iniMuteUnfocused')) $('iniMuteUnfocused').checked = (ini['Display.mute_unfocused'] ?? '0') === '1';
 
   const liveFps = ini['Performance.fps_limit'];
   const fpsVal = (liveFps !== undefined && liveFps !== 'game' && /^\d+$/.test(liveFps))
@@ -951,7 +953,7 @@ function renderUpdater() {
   if (notes) {
     const body = (res?.hasUpdate && res.releaseNotes) ? res.releaseNotes.trim() : '';
     notes.classList.toggle('hidden', !body);
-    if (body) notes.textContent = body;
+    if (body) notes.innerHTML = window.formatReleaseNotes(body);
   }
 
   if (applyBtn) {
@@ -1602,7 +1604,7 @@ const INI_CONTROLS = {
   iniUpscale: 'Graphics.upscale', iniDlssPreset: 'Graphics.dlss_preset', iniResolution: 'Graphics.resolution', iniAnisotropy: 'Graphics.anisotropy',
   iniSharpness: 'Graphics.upscale_sharpness', iniMipBias: 'Graphics.upscale_mip_bias', iniShadows: 'Graphics.shadows', iniVsync: 'Graphics.vsync',
   iniTonemap: 'Graphics.tonemap', iniBloomMode: 'Graphics.bloom_mode', iniContactShadows: 'Graphics.contact_shadows', iniSunShafts: 'Graphics.sun_shafts',
-  iniShowFps: 'Performance.show_fps', iniAmiibo: 'Input.amiibo', iniDiscord: 'Network.discord_presence'
+  iniShowFps: 'Performance.show_fps', iniPrompts: 'Input.controller_prompts', iniAmiibo: 'Input.amiibo', iniDiscord: 'Network.discord_presence', iniMuteUnfocused: 'Display.mute_unfocused'
 };
 for (const [id, key] of Object.entries(INI_CONTROLS))
   $(id).addEventListener('change', e => keep({ [key]: e.target.type === 'checkbox' ? (e.target.checked ? '1' : '0') : e.target.value }));
@@ -1644,6 +1646,8 @@ $('aotRecompileBtn')?.addEventListener('click', () => { AudioEngine.playSfx('dec
 $('sysOpenInstallBtn').addEventListener('click', () => cmd('open.folder', { what: 'install' }));
 $('setupFromNupBtn').addEventListener('click', () => { state.onboarding.forceNupView = true; openOnboarding('install'); });
 $('setupCancelBtn')?.addEventListener('click', () => { AudioEngine.playSfx('cancel', 0.8); cmd('setup.cancel'); });
+
+$('sysExportDiagBtn')?.addEventListener('click', () => { AudioEngine.playSfx('open', 0.75); cmd('system.exportDiagnostics'); });
 
 $('sysCopyReportBtn').addEventListener('click', async () => {
   const report = [
@@ -1826,17 +1830,70 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') stepBack();
 });
 
+// Shared helpers: bilingual release-note markdown formatter + dynamic controller button glyphs
+window.formatReleaseNotes = function formatReleaseNotes(raw) {
+  let text = String(raw || '').replace(/\r\n/g, '\n').trim();
+  if (!text) return '<p>' + esc(I18N.t('Sem notas para esta versão.')) + '</p>';
+  const parts = text.split(/\n[ \t]*---+[ \t]*\n/);
+  if (parts.length >= 2) text = (I18N.lang === 'pt' ? parts[0] : parts[1]).trim();
+  const inline = s => esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+  const out = [];
+  let inList = false;
+  const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+  for (const line of text.split('\n')) {
+    const t = line.trim();
+    if (!t) { closeList(); continue; }
+    const h = t.match(/^#{1,3}\s+(.*)$/);
+    if (h) { closeList(); out.push('<h4>' + inline(h[1]) + '</h4>'); continue; }
+    const li = t.match(/^[-*]\s+(.*)$/);
+    if (li) { if (!inList) { out.push('<ul>'); inList = true; } out.push('<li>' + inline(li[1]) + '</li>'); continue; }
+    closeList();
+    out.push('<p>' + inline(t) + '</p>');
+  }
+  closeList();
+  return out.join('');
+};
+
+window.padStyle = function padStyle(gp, override) {
+  if (override === 'switch' || override === 'playstation' || override === 'xbox') return override;
+  const id = (gp?.id || '').toLowerCase().trim();
+  if (/054c|sony|dualsense|dualshock|playstation/.test(id) || /^wireless controller(\s*\(|$)/.test(id)) return 'playstation';
+  if (/057e|nintendo|pro controller|joy-con|switch/.test(id)) return 'switch';
+  return 'xbox';
+};
+
+window.padGlyphs = function padGlyphs(gp, override) {
+  const s = window.padStyle(gp, override);
+  if (s === 'playstation') return { a: '✕', b: '○', y: '△', lb: 'L1', rb: 'R1' };
+  if (s === 'switch') return { a: 'A', b: 'B', y: 'Y', lb: 'L', rb: 'R' };
+  return { a: 'A', b: 'B', y: 'Y', lb: 'LB', rb: 'RB' };
+};
+
 // Gamepad polling loop (XInput / DualSense / Switch Pro)
 // Strictly paused whenever the launcher loses Win32/DOM focus, is hidden, or the game is running.
 (function initGamepadLoop() {
   if (window.launcherPreview) return;
   const prev = {};
   let armedPad = null;
+  let lastHintStyle = '';
   window.addEventListener('blur', () => { armedPad = null; resetPrev(); });
   let lastAxisTs = 0;
 
   function resetPrev() {
     for (const k of Object.keys(prev)) delete prev[k];
+  }
+
+  function syncInputHint(gp) {
+    if (!state.gamepadMode) return;
+    const style = window.padStyle(gp, state.ini?.['Input.controller_prompts']);
+    const hint = $('inputHint');
+    if (style === lastHintStyle && !hint.hidden) return;
+    lastHintStyle = style;
+    const g = window.padGlyphs(gp, state.ini?.['Input.controller_prompts']);
+    hint.innerHTML = `<span><kbd>${g.a}</kbd> ${esc(I18N.t('Confirmar'))}</span><span><kbd>${g.b}</kbd> ${esc(I18N.t('Voltar'))}</span><span><kbd>${g.lb}</kbd><kbd>${g.rb}</kbd> ${esc(I18N.t('Abas'))}</span>`;
+    hint.hidden = false;
   }
 
   function poll() {
@@ -1873,12 +1930,12 @@ window.addEventListener('keydown', (e) => {
     }
 
     if (gp) {
-      if (!state.gamepadMode) {
+      const anyActive = gp.buttons.some(b => b.pressed) || Math.abs(gp.axes[0] || 0) > 0.55 || Math.abs(gp.axes[1] || 0) > 0.55;
+      if (anyActive && !state.gamepadMode) {
         state.gamepadMode = true;
-        const hint = $('inputHint');
-        hint.innerHTML = `<span><kbd>A</kbd> Confirmar</span><span><kbd>B</kbd> Voltar</span><span><kbd>LB</kbd><kbd>RB</kbd> Abas</span>`;
-        hint.hidden = false;
+        lastHintStyle = '';
       }
+      syncInputHint(gp);
 
       if (state.onboarding.open && state.onboarding.pane === 'controls' && state.onboarding.padTestLock) {
         requestAnimationFrame(poll);

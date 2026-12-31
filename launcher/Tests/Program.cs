@@ -1400,8 +1400,8 @@ try
             "--resolution=1.6667","--upscale=dlss_quality","--dlss_preset=m","--tonemap=native","--bloom_mode=native",
             "--shadows=1","--shadow_soften=0","--contact_shadows=0",
             "--env_shading=0","--gtao=0","--water_caustics=0","--ssgi=0","--ssr=0","--discord_presence=0"}),"argv");
-        Assert(plan.Environment["SNX_XC3_MAE"]=="1" && plan.Environment["SNX_OVERLAY"]=="0" &&
-            plan.Environment["SNX_XC3_MAE_PACE"]=="2" && plan.Environment["SNX_XC3_GPU_CB"]=="live" &&
+        Assert(plan.Environment["SNX_XC3_MAE"]=="2" && plan.Environment["SNX_OVERLAY"]=="0" &&
+            plan.Environment["SNX_XC3_MAE_PACE"]=="2" && plan.Environment["SNX_XC3_GPU_CB"]=="1" &&
             !plan.Environment.ContainsKey("SNX_FRAME_TIMES"),"env");
         foreach (var fixtureKey in new[]{"MAE21_TEST_EXE","MAE22_TEST_EXE","MAE053_TEST_EXE","MAE061_TEST_EXE","MAE062_TEST_EXE","MAE063_TEST_EXE","MAE065_TEST_EXE","MAE066_TEST_EXE","MAE067_TEST_EXE","MAE068_TEST_EXE","MAE069_TEST_EXE","MAE070_TEST_EXE","MAE071_TEST_EXE","MAE072_TEST_EXE","MAE073_TEST_EXE","MAE074_TEST_EXE","MAE075_TEST_EXE","MAE076_TEST_EXE","MAE077_TEST_EXE","MAE078_TEST_EXE","MAE079_TEST_EXE","MAE080_TEST_EXE","MAE082_TEST_EXE","MAE088_TEST_EXE","MAEANY_TEST_EXE"})
         if (Environment.GetEnvironmentVariable(fixtureKey) is {Length: >0} candidate)
@@ -1424,7 +1424,7 @@ try
                     tri.Apply(tri.Inspect("xc3").Video! with {Graphics=new(){["contact_light"]="natural",["sun_rays"]="natural",["clouds"]="detailed"}});
                 }
                 Assert(updated.ArgumentList.SequenceEqual(lit) &&
-                    env["SNX_XC3_GPU_CB"]=="ahead" && env["SNX_XC3_MAE_PR"]=="1" &&
+                    env["SNX_XC3_GPU_CB"]=="1" && env["SNX_XC3_MAE_PR"]=="1" &&
                     env["SNX_MAE2"]=="observe" && env["SNX_MAE2_QUERY"]=="active" &&
                     env["SNX_MAE2_LEARN"]=="1" && !env.ContainsKey("SNX_MAE2_EVENTS") &&
                     !env.ContainsKey("SNX_MAE2_TRACE"),fixtureKey+" quality and environment");
@@ -1537,6 +1537,108 @@ try
             tri.ChooseText("pt-br","5");Assert(File.ReadAllText(cfgPath).Contains("language=1 ; keep"),"Portuguese goes over English");
         }
         finally { File.Delete(west);File.Delete(east);File.WriteAllText(cfgPath,ini); }
+    });
+    Check("XC3 battle voices: default 100, atomic INI edit, custom clamp and rejection of invalid values",()=>
+    {
+        try
+        {
+            Assert(tri.Inspect("xc3").BattleVoice=="100" && tri.Inspect("de").BattleVoice==null,"XC3 defaults to 100, XC1 hidden");
+            tri.ChooseBattleVoice("0");
+            Assert(File.ReadAllText(cfgPath)==ini.Replace("[display]\r\n","[display]\r\nbattle_voice_volume=0\r\n"),"inserted under display");
+            Assert(tri.Inspect("xc3").BattleVoice=="0","read muted");
+            tri.ChooseBattleVoice("40");
+            Assert(File.ReadAllText(cfgPath)==ini.Replace("[display]\r\n","[display]\r\nbattle_voice_volume=40\r\n"),"replaced in place");
+            Assert(!tri.StartInfo("xc3").ArgumentList.Any(x=>x.StartsWith("--battle_voice_volume=")),"never lock with CLI arg");
+            foreach (var bad in new[]{"35","-1","110","abc","0\nfoo=1"})
+                Reject<ArgumentException>(()=>tri.ChooseBattleVoice(bad));
+            Assert(tri.Inspect("xc3").BattleVoice=="40","invalid values leave INI unchanged");
+            File.WriteAllText(cfgPath,ini.Replace("other=keep","battle_voice_volume=35 ; keep\r\nother=keep"));
+            Assert(tri.Inspect("xc3").BattleVoice=="35","reads custom INI value");
+            tri.ChooseBattleVoice("70");
+            Assert(File.ReadAllText(cfgPath).Contains("battle_voice_volume=70 ; keep"),"preserves inline comment");
+            File.WriteAllText(cfgPath,ini.Replace("other=keep","battle_voice_volume=250\r\nother=keep"));
+            Assert(tri.Inspect("xc3").BattleVoice=="100","clamps above 100");
+        }
+        finally { File.WriteAllText(cfgPath,ini); }
+    });
+    Check("XC3 and XC1 live QoL toggles (mute_unfocused, chain_attack_music): atomic INI edit, preserve comments, never locked via CLI",()=>
+    {
+        try
+        {
+            Assert(tri.Inspect("xc3").MuteUnfocused=="0" && tri.Inspect("xc3").ChainAttackMusic=="1","XC3 defaults");
+            tri.ChooseMuteUnfocused("1","xc3");
+            tri.ChooseChainAttackMusic("0");
+            Assert(tri.Inspect("xc3").MuteUnfocused=="1" && tri.Inspect("xc3").ChainAttackMusic=="0","XC3 read back");
+            var args=tri.StartInfo("xc3").ArgumentList;
+            Assert(!args.Any(x=>x.StartsWith("--mute_unfocused=")||x.StartsWith("--chain_attack_music=")),"never lock with CLI arg");
+            foreach (var bad in new[]{"2","-1","true","1\nfoo=1"})
+            {
+                Reject<ArgumentException>(()=>tri.ChooseMuteUnfocused(bad,"xc3"));
+                Reject<ArgumentException>(()=>tri.ChooseChainAttackMusic(bad));
+            }
+            File.WriteAllText(cfgPath,ini.Replace("other=keep","mute_unfocused=0 ; bg\r\nchain_attack_music=1 ; ca\r\nother=keep"));
+            tri.ChooseMuteUnfocused("1","xc3");
+            tri.ChooseChainAttackMusic("0");
+            string after=File.ReadAllText(cfgPath);
+            Assert(after.Contains("mute_unfocused=1 ; bg") && after.Contains("chain_attack_music=0 ; ca"),"inline comments preserved");
+        }
+        finally { File.WriteAllText(cfgPath,ini); }
+    });
+    Check("Controller prompts (auto/switch/playstation/xbox): live INI edit in XC3 & XC1, never locked via CLI, and prompts.bin synced on update",()=>
+    {
+        try
+        {
+            Assert(tri.Inspect("xc3").ControllerPrompts=="auto","XC3 default auto");
+            tri.ChooseControllerPrompts("playstation","xc3");
+            Assert(tri.Inspect("xc3").ControllerPrompts=="playstation","XC3 read playstation");
+            Assert(!tri.StartInfo("xc3").ArgumentList.Any(x=>x.StartsWith("--controller_prompts=")),"never lock with CLI arg");
+            foreach (var bad in new[]{"ps5","dualshock","1","xbox\nfoo=1"})
+                Reject<ArgumentException>(()=>tri.ChooseControllerPrompts(bad,"xc3"));
+            File.WriteAllText(cfgPath,ini.Replace("other=keep","[Input]\r\ncontroller_prompts=ps5 ; keep\r\nother=keep"));
+            Assert(tri.Inspect("xc3").ControllerPrompts=="playstation","normalizes ps5 alias");
+            tri.ChooseControllerPrompts("xbox","xc3");
+            Assert(File.ReadAllText(cfgPath).Contains("controller_prompts=xbox ; keep"),"preserves inline comment under [Input]");
+        }
+        finally { File.WriteAllText(cfgPath,ini); }
+
+        string syncRoot=Path.Combine(tempRoot,"prompts-sync"), rt=Path.Combine(syncRoot,"runtime"), g2=Path.Combine(syncRoot,"games");
+        Directory.CreateDirectory(rt); Directory.CreateDirectory(g2);
+        File.WriteAllText(Path.Combine(rt,PlatformFiles.Game),"eng");
+        File.WriteAllText(Path.Combine(g2,PlatformFiles.Game),"eng");
+        byte[] pack="SNXP-TEST-PACK"u8.ToArray();
+        var (upd, _) = LauncherUpdater.SyncBundledRuntimeIfOutdated(syncRoot, g2, null, () => new MemoryStream(pack));
+        Assert(upd >= 1 && File.ReadAllBytes(Path.Combine(rt,"prompts.bin")).SequenceEqual(pack) && File.ReadAllBytes(Path.Combine(g2,"prompts.bin")).SequenceEqual(pack),"restored and synced prompts.bin to XC2");
+    });
+    Check("DiagnosticBundle exports logs, INIs and system report while strictly excluding saves and collection.json",()=>
+    {
+        string room=Path.Combine(tempRoot,"diag-bundle");
+        string data=Path.Combine(room,"data"), g1=Path.Combine(room,"xc1"), g3=Path.Combine(room,"xc3"), outDir=Path.Combine(room,"out");
+        Directory.CreateDirectory(data); Directory.CreateDirectory(Path.Combine(g1,"runtime")); Directory.CreateDirectory(Path.Combine(g3,"runtime"));
+        Directory.CreateDirectory(Path.Combine(g3,"xenoblade3_data","save","user"));
+        File.WriteAllText(Path.Combine(data,"launcher.log"),"launcher line 1\n");
+        File.WriteAllText(Path.Combine(data,"collection.json"),"{\"secret\":true}");
+        File.WriteAllText(Path.Combine(g1,"xenoblade1.ini"),"[Display]\nmute_unfocused=1\n");
+        File.WriteAllText(Path.Combine(g1,"xenoblade1.log"),"xc1 ok\n");
+        File.WriteAllText(Path.Combine(g1,"runtime","engine.version"),"109\n");
+        File.WriteAllText(Path.Combine(g3,"xenoblade3.ini"),"[Display]\nchain_attack_music=0\n");
+        File.WriteAllText(Path.Combine(g3,"xenoblade3.log"),new string('A',2048)+"TAIL_MARKER");
+        File.WriteAllText(Path.Combine(g3,"fidelity.txt"),"ok\n");
+        File.WriteAllText(Path.Combine(g3,"xenoblade3_data","save","user","bf3game00a.sav"),"SAVE_DATA");
+        File.WriteAllText(Path.Combine(g3,"xenoblade3_data","save","user","bf3game00a.tmb"),"THUMB_DATA");
+        var hw=new HardwareInfo("AMD Radeon RX 9070","AMD",false,16,2560,1440,144,32,80,50,"F:",true);
+        var targets=new[]{
+            new DiagnosticTarget("xc1",g1,"xenoblade1.ini","xenoblade1.log",true),
+            new DiagnosticTarget("xc2",Path.Combine(room,"missing"),"xenoblade2.ini","xenoblade2.log",false),
+            new DiagnosticTarget("xc3",g3,"xenoblade3.ini","xenoblade3.log",true),
+        };
+        string zipPath=DiagnosticBundle.ExportToFolder(outDir,hw,"0.7.5",data,targets,maxLogBytes:128);
+        Assert(File.Exists(zipPath),"zip created");
+        using var zip=System.IO.Compression.ZipFile.OpenRead(zipPath);
+        var names=zip.Entries.Select(e=>e.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert(names.Contains("system.txt") && names.Contains("launcher.log") && names.Contains("xc1/xenoblade1.ini") && names.Contains("xc1/xenoblade1.log") && names.Contains("xc3/xenoblade3.ini") && names.Contains("xc3/xenoblade3.log") && names.Contains("xc3/fidelity.txt"),"expected entries present");
+        Assert(!names.Any(n=>n.EndsWith(".sav",StringComparison.OrdinalIgnoreCase)||n.EndsWith(".tmb",StringComparison.OrdinalIgnoreCase)||n.Contains("collection.json",StringComparison.OrdinalIgnoreCase)||n.StartsWith("xc2/",StringComparison.OrdinalIgnoreCase)),"never includes saves, collection.json or missing titles");
+        using (var sr=new StreamReader(zip.GetEntry("system.txt")!.Open())) { var sys=sr.ReadToEnd(); Assert(sys.Contains("0.7.5") && sys.Contains("engine.version=109"),"system.txt metadata"); }
+        using (var sr=new StreamReader(zip.GetEntry("xc3/xenoblade3.log")!.Open())) { var log=sr.ReadToEnd(); Assert(log.StartsWith("[truncated:") && log.EndsWith("TAIL_MARKER"),"large log tail-truncated cleanly"); }
     });
     Check("XC3 settings reject conflicts and preserve unrelated lines",()=>
     {
@@ -1695,7 +1797,7 @@ try
             Environment.SetEnvironmentVariable("SNX_XC1_FPS","0");
             var plan=tri.StartInfo("de");Environment.SetEnvironmentVariable("SNX_XC1_FPS",null);
             Assert(plan.ArgumentList[0]=="--game="+Path.Combine(game,"xenoblade1")&&plan.ArgumentList.Contains("--upscale=dlss_native")&&plan.ArgumentList.Contains("--resolution=1.875")&&plan.ArgumentList.Contains("--sun_shafts=0")&&plan.ArgumentList.Contains("--contact_shadows=0"),"argv");
-            Assert(plan.Environment["SNX_XC1_DISTANCE"]==Path.Combine(game,"runtime","mae-distance-long.bin")&&plan.Environment["SNX_XC3_GPU_CB"]=="live"&&!plan.Environment.ContainsKey("SNX_XC1_FPS"),"environment");
+            Assert(plan.Environment["SNX_XC1_DISTANCE"]==Path.Combine(game,"runtime","mae-distance-long.bin")&&plan.Environment["SNX_XC3_GPU_CB"]=="1"&&plan.Environment["SNX_XC3_MAE"]=="2"&&!plan.Environment.ContainsKey("SNX_XC1_FPS"),"environment");
             var from=Path.Combine(room,"mine");Directory.CreateDirectory(from);var here=Path.Combine(game,"xenoblade1_data","save","user");Directory.CreateDirectory(here);
             foreach(var f in new[]{"bfsgame00a.sav","bfsgame01.sav","bfsmeria00.sav","bfssystem.sav","bfsgame01.tmb","notes.txt"}) File.WriteAllBytes(Path.Combine(from,f),f.EndsWith(".tmb") ? Enumerable.Repeat((byte)9,172800).ToArray() : [1,2]);
             File.WriteAllText(Path.Combine(here,"bfsgame02.sav"),"old");
@@ -1707,8 +1809,11 @@ try
             Assert(tri.Inspect("de").Texts!.SequenceEqual(["pt-br","off"]),"Portuguese there");
             tri.ChooseText("pt-br","2","de");Assert(tri.Inspect("de").Text=="pt-br","Portuguese on");
             tri.ChooseText("off","2","de");Assert(tri.Inspect("de").Text=="off","Portuguese off");
+            Assert(tri.Inspect("de").MuteUnfocused=="0" && tri.Inspect("de").ChainAttackMusic==null && tri.Inspect("de").ControllerPrompts=="auto","XC1 defaults");
+            tri.ChooseMuteUnfocused("1","de");Assert(tri.Inspect("de").MuteUnfocused=="1" && !tri.StartInfo("de").ArgumentList.Any(x=>x.StartsWith("--mute_unfocused=")),"XC1 mute toggled live");
+            tri.ChooseControllerPrompts("playstation","de");Assert(tri.Inspect("de").ControllerPrompts=="playstation" && !tri.StartInfo("de").ArgumentList.Any(x=>x.StartsWith("--controller_prompts=")),"XC1 prompts toggled live");
             var other=Path.Combine(room,PlatformFiles.IsLinux?"dolphin":"dolphin.exe");File.WriteAllText(other,"x");
-            tri.Locate("de",other);Assert(tri.Inspect("de").Folder==room&&tri.Inspect("de").Video==null&&tri.StartInfo("de").FileName==other,"another program");
+            tri.Locate("de",other);Assert(tri.Inspect("de").Folder==room&&tri.Inspect("de").Video==null&&tri.Inspect("de").MuteUnfocused==null&&tri.Inspect("de").ControllerPrompts==null&&tri.StartInfo("de").FileName==other,"another program");
             tri.Locate("de",Path.Combine(game,"runtime",PlatformFiles.One));Assert(tri.Inspect("de").Folder==game&&tri.Inspect("de").Video!.Fps=="60","back");
         }
         finally { Directory.Delete(room,true); }

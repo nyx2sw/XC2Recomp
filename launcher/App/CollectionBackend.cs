@@ -49,7 +49,7 @@ public sealed partial class Backend
     static Stream? Inside(string name) => typeof(Backend).Assembly.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\','/') == name) is {} found ? typeof(Backend).Assembly.GetManifestResourceStream(found) : null;
     ThreeSetup MakeSetupOne()
     {
-        var made=new ThreeSetup(projectRoot, () => Lang.Current, name => Inside("xc1/"+name), one: true);
+        var made=new ThreeSetup(projectRoot, () => Lang.Current, name => Inside("xc1/"+name) ?? Inside(name), one: true);
         made.Unpack();
         return made;
     }
@@ -57,7 +57,7 @@ public sealed partial class Backend
     bool AnySetup => SetupThree.Running || SetupOne.Running;
     ThreeSetup MakeSetup()
     {
-        var made=new ThreeSetup(projectRoot, () => Lang.Current, name => typeof(Backend).Assembly.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\','/') == "xc3/" + name) is {} found ? typeof(Backend).Assembly.GetManifestResourceStream(found) : null);
+        var made=new ThreeSetup(projectRoot, () => Lang.Current, name => Inside("xc3/"+name) ?? Inside(name));
         made.Unpack();
         try { if(config.SetupThreeTarget is {Length:>0} place) made.SetTarget(place); } // where one was left in the middle
         catch(Exception ex) { LauncherLog.Write("setup3 place: "+ex.Message); }
@@ -118,8 +118,27 @@ public sealed partial class Backend
     // A test of the whole installation, in a place given from outside and nowhere else
     static bool QaSetup(JsonNode request) =>
         Environment.GetEnvironmentVariable("XC3_LAUNCHER_QA") is {Length:>0} place &&
-        ((string?)request["action"] is "setup" or "setupFile" or "setupStart" or "setupCancel" or "video" or "importSave" or "play" or "prepareSkip" or "prepareStop" or "steamAdd" or "steamRemove" or "text" ||
+        ((string?)request["action"] is "setup" or "setupFile" or "setupStart" or "setupCancel" or "video" or "importSave" or "play" or "prepareSkip" or "prepareStop" or "steamAdd" or "steamRemove" or "text" or "battleVoice" or "muteUnfocused" or "chainAttackMusic" or "controllerPrompts" or "diagZip" ||
          (string?)request["action"]=="setupTarget" && string.Equals((string?)request["path"],place,StringComparison.OrdinalIgnoreCase));
+
+    string? ExportDiagnostics(string? requestedFolder)
+    {
+        var folder = !string.IsNullOrWhiteSpace(requestedFolder)
+            ? requestedFolder
+            : host.PickFolder("Escolher onde salvar o diagnóstico");
+        if (string.IsNullOrWhiteSpace(folder)) return null;
+        trilogy ??= new Trilogy(projectRoot, LauncherPaths.DataDir);
+        var one = trilogy.Inspect(Trilogy.First);
+        var three = trilogy.Inspect(Trilogy.Third);
+        var targets = new[]
+        {
+            new DiagnosticTarget("xc1", one.Folder, "xenoblade1.ini", "xenoblade1.log", one.Installed && Trilogy.InstalledOne(one.Folder)),
+            new DiagnosticTarget("xc2", install.InstallDir, "xenoblade2.ini", "xenoblade2.log", install.IsReadyToPlay),
+            new DiagnosticTarget("xc3", three.Folder, "xenoblade3.ini", "xenoblade3.log", three.Installed),
+        };
+        DiagnosticBundle.ExportToFolder(folder, hardware, LauncherUpdater.CurrentVersion, LauncherPaths.DataDir, targets);
+        return "Diagnóstico salvo.";
+    }
 
     void StartSetup(string id)
     {
@@ -201,6 +220,21 @@ public sealed partial class Backend
                         break;
                     case "text":
                         trilogy.ChooseText((string?)request["value"] ?? "",Lang.GameLanguage(Lang.Current) ?? "1",id==Trilogy.First ? id : Trilogy.Third);
+                        break;
+                    case "battleVoice":
+                        trilogy.ChooseBattleVoice((string?)request["value"] ?? "");
+                        break;
+                    case "muteUnfocused":
+                        trilogy.ChooseMuteUnfocused((string?)request["value"] ?? "", id==Trilogy.First ? id : Trilogy.Third);
+                        break;
+                    case "chainAttackMusic":
+                        trilogy.ChooseChainAttackMusic((string?)request["value"] ?? "");
+                        break;
+                    case "controllerPrompts":
+                        trilogy.ChooseControllerPrompts((string?)request["value"] ?? "", id==Trilogy.First ? id : Trilogy.Third);
+                        break;
+                    case "diagZip":
+                        notice=ExportDiagnostics((string?)request["path"]);
                         break;
                     case "importSave":
                         bool first=id==Trilogy.First;

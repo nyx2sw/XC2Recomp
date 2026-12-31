@@ -917,5 +917,22 @@
 "Abre o jogo direto.": "Opens the game right away.",
 "Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "Downloading FSR 4 from AMD (36 MB). Until it is done, the game uses FSR 3.1.",
 "FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4 installed. It takes effect the next time the game starts.",
-"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4 could not be downloaded. The game stays on FSR 3.1. Check the internet and pick FSR 4 again."
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "FSR 4 could not be downloaded. The game stays on FSR 3.1. Check the internet and pick FSR 4 again.",
+"Vozes de batalha": "Battle voices",
+"Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.": "Volume of voice lines during combat. Cutscenes, exploration and menus stay the same. Can be changed while the game is running.",
+"Silenciar em segundo plano": "Mute in background",
+"Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.": "Mutes game audio when the window loses focus. Can be changed while the game is running.",
+"Música do Ataque em Cadeia": "Chain Attack music",
+"Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.": "When off, keeps the current battle theme during Chain Attacks. Can be changed while the game is running.",
+"Exportar diagnóstico (.zip)": "Export diagnostics (.zip)",
+"Diagnóstico": "Diagnostics",
+"Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.": "Saves logs, settings and PC info into a .zip file, without saves.",
+"Exportar .zip": "Export .zip",
+"Escolher onde salvar o diagnóstico": "Choose where to save diagnostics",
+"Diagnóstico salvo.": "Diagnostics saved.",
+"Ícones do controle": "Controller icons",
+"Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.": "Style of button prompts shown in-game. Automatic follows the connected controller. Can be changed while the game is running.",
+"Ver novidades": "What's new",
+"Novidades da atualização": "Update notes",
+"Sem notas para esta versão.": "No release notes for this version."
 }

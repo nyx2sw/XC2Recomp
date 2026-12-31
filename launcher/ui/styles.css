@@ -200,7 +200,14 @@ html[data-theme=torna] #win .logo-wrap { top: 4.4rem }
 .facts dt { color: #c3d3f6; font-style: var(--lean) } .facts dd { text-align: right }
 .tabs.small { gap: 1.25rem; font-style: var(--lean); font-size: 1rem } .tabs.small button { color: #c3d3f6 } .tabs.small .on { color: #fff; text-decoration: underline; text-underline-offset: .3em }
 .log { height: 16rem; padding: .75rem; overflow: auto; background: #0a1545d9; border: 1px solid #8fa3dc40; color: #cfdcf8; font: .6875rem/1.55 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; user-select: text; scrollbar-width: thin; scrollbar-color: #9fb8f0aa transparent }
-.notes { max-height: 9rem; margin-top: .625rem; overflow-y: auto; font: 400 .8125rem/1.45 var(--read); white-space: pre-wrap; user-select: text }
+.notes { max-height: 15rem; margin-top: .625rem; padding: .75rem .875rem; overflow-y: auto; background: #0a1545c0; border: 1px solid #8fa3dc40; font: 400 .875rem/1.5 var(--read); color: #dce9ff; user-select: text; scrollbar-width: thin; scrollbar-color: #9fb8f0aa transparent }
+.notes h4, .upd-notes h4 { margin: .75rem 0 .35rem; font: 700 .95rem/1.35 var(--read); color: #fff }
+.notes h4:first-child, .upd-notes h4:first-child { margin-top: 0 }
+.notes p, .upd-notes p { margin: .35rem 0; color: #cfdcf8 }
+.notes ul, .upd-notes ul { margin: .35rem 0 .5rem 1.2rem; padding: 0 }
+.notes li, .upd-notes li { margin: .3rem 0; color: #dce9ff }
+.notes strong, .upd-notes strong { color: #fff; font-weight: 700 }
+.notes code, .upd-notes code { padding: .08rem .35rem; border-radius: .2rem; background: #ffffff18; font: .82em "Cascadia Mono", Consolas, monospace; color: #e8f3ff }
 .progress { margin-top: .625rem } .progress.big { margin-top: 1rem }
 .progress-head { display: flex; justify-content: space-between; margin-bottom: .375rem; font-style: var(--lean) }
 .progress small { display: block; margin-top: .375rem; font: 400 .8125rem/1.4 var(--read); color: #cfdcf8 }
@@ -298,8 +305,8 @@ button.r3:is(:hover, :focus-visible, .open):not(:disabled) { background: linear-
 .keys button { font-weight: 700; display: flex; align-items: center } .keys button:hover { text-decoration: underline; text-underline-offset: .25em }
 kbd { display: inline-grid; place-items: center; min-width: 1.375rem; height: 1.375rem; padding: 0 .375rem; margin-right: .4375rem; border-radius: .6875rem; background: var(--warm); color: #0b0b36; font: 700 .75rem/1 var(--read); text-shadow: none }
 #win kbd { background: #e6eeff; color: #17307f; margin-right: .25rem }
-#inputHint { bottom: .5rem; right: 16rem; font-weight: 400; font-style: var(--lean); color: #dff1ff; text-shadow: 0 1px 4px #0c1c5c; font-size: 1rem }
-#s-home ~ #inputHint { right: 2.25rem } [data-screen=settings] #inputHint { right: 18rem }
+#inputHint { bottom: .5rem; right: 2.25rem; font-weight: 400; font-style: var(--lean); color: #dff1ff; text-shadow: 0 1px 4px #0c1c5c; font-size: 1rem }
+#win[data-screen=settings] #inputHint { left: 2.25rem; right: auto }
 
 /* ---------- On top ---------- */
 .menu { position: fixed; z-index: 80; overflow-y: auto; scrollbar-width: thin; padding: .5rem; font-size: 1.0625rem; background: #0b1236; border: 1px solid #b5c3de90; box-shadow: 0 .875rem 1.875rem #04082599 }
@@ -393,4 +400,19 @@ kbd { display: inline-grid; place-items: center; min-width: 1.375rem; height: 1.
 .flat #tr-detail { background: linear-gradient(90deg, #08062ff0, #0a083a90 40%, transparent 65%), url(/covers/3.jpg) 60% 45% / cover no-repeat }
 .flat #trilogy[data-choice=de] #tr-detail { background-image: linear-gradient(90deg, #07202af0, #0a2c3890 40%, transparent 65%), url(/covers/1.jpg) }
 .flat .sheet-open #tr-detail { background: linear-gradient(#08062ff0, #0a083af0), url(/covers/3.jpg) 60% 45% / cover no-repeat }
+
+/* ---------- Release notes / update modal on the main trilogy shelf ---------- */
+.upd-modal { position: absolute; inset: 0; z-index: 45; display: grid; place-items: center; padding: 2rem; background: #04091ecc; backdrop-filter: blur(8px); animation: seen .18s backwards }
+.upd-modal[hidden] { display: none }
+.upd-card { width: min(44rem, 100%); max-height: min(38rem, 86vh); display: flex; flex-direction: column; gap: .875rem; padding: 1.5rem 1.75rem; background: linear-gradient(180deg, #101f58f2, #091339f7); border: 1px solid #9db6f066; border-radius: .5rem; box-shadow: 0 1.25rem 3.5rem #000b; color: #eef5ff }
+.upd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding-bottom: .75rem; border-bottom: 1px solid #8fa3dc40 }
+.upd-head h2 { margin: 0; font: 600 1.35rem/1.25 var(--read); color: #fff }
+.upd-head p { margin: .25rem 0 0; font: 400 .875rem/1.3 var(--read); color: #a9c4f5 }
+.upd-x { width: 2rem; height: 2rem; border-radius: .25rem; font-size: 1.4rem; line-height: 1; color: #cfdcf8 }
+.upd-x:hover { background: #ffffff1f; color: #fff }
+.upd-notes { flex: 1 1 auto; min-height: 6rem; max-height: 22rem; padding: .25rem .5rem .25rem 0; overflow-y: auto; font: 400 .9375rem/1.55 var(--read); user-select: text; scrollbar-width: thin; scrollbar-color: #9fb8f0aa transparent }
+.upd-prog { padding-top: .5rem; border-top: 1px solid #8fa3dc33 }
+.upd-prog[hidden] { display: none }
+.upd-foot { display: flex; align-items: center; gap: .75rem; padding-top: .625rem; border-top: 1px solid #8fa3dc40 }
+.upd-foot .link { margin-left: auto }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important } }

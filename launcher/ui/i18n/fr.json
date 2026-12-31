@@ -917,5 +917,22 @@
 "Abre o jogo direto.": "Ouvre directement le jeu.",
 "Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "Téléchargement de FSR 4 depuis AMD (36 Mo). En attendant, le jeu utilise FSR 3.1.",
 "FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4 installé. Il sera utilisé au prochain lancement du jeu.",
-"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "Impossible de télécharger FSR 4. Le jeu reste sur FSR 3.1. Vérifiez Internet et choisissez à nouveau FSR 4."
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "Impossible de télécharger FSR 4. Le jeu reste sur FSR 3.1. Vérifiez Internet et choisissez à nouveau FSR 4.",
+"Vozes de batalha": "Voix de combat",
+"Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.": "Volume des voix pendant les combats. Les cinématiques, l'exploration et les menus ne changent pas. Modifiable pendant que le jeu tourne.",
+"Silenciar em segundo plano": "Couper le son en arrière-plan",
+"Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.": "Coupe l'audio du jeu lorsque la fenêtre perd le focus. Modifiable pendant que le jeu tourne.",
+"Música do Ataque em Cadeia": "Musique d'Enchaînement",
+"Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.": "Désactivé, conserve la musique de combat pendant les Enchaînements. Modifiable pendant que le jeu tourne.",
+"Exportar diagnóstico (.zip)": "Exporter le diagnostic (.zip)",
+"Diagnóstico": "Diagnostic",
+"Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.": "Enregistre les journaux, paramètres et infos PC dans un fichier .zip, sans sauvegardes.",
+"Exportar .zip": "Exporter .zip",
+"Escolher onde salvar o diagnóstico": "Choisir où enregistrer le diagnostic",
+"Diagnóstico salvo.": "Diagnostic enregistré.",
+"Ícones do controle": "Icônes de manette",
+"Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.": "Style des boutons affichés en jeu. Automatique suit la manette connectée. Modifiable pendant que le jeu tourne.",
+"Ver novidades": "Voir les nouveautés",
+"Novidades da atualização": "Notes de mise à jour",
+"Sem notas para esta versão.": "Aucune note pour cette version."
 }

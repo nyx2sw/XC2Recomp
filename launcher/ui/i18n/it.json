@@ -917,5 +917,22 @@
 "Abre o jogo direto.": "Apre subito il gioco.",
 "Baixando o FSR 4 da AMD (36 MB). Enquanto isso, o jogo usa FSR 3.1.": "Download di FSR 4 da AMD (36 MB). Nel frattempo il gioco usa FSR 3.1.",
 "FSR 4 instalado. Vale na próxima vez que o jogo abrir.": "FSR 4 installato. Sarà attivo al prossimo avvio del gioco.",
-"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "Impossibile scaricare FSR 4. Il gioco resta su FSR 3.1. Controlla Internet e scegli di nuovo FSR 4."
+"Não foi possível baixar o FSR 4. O jogo continua no FSR 3.1. Confira a internet e escolha FSR 4 de novo.": "Impossibile scaricare FSR 4. Il gioco resta su FSR 3.1. Controlla Internet e scegli di nuovo FSR 4.",
+"Vozes de batalha": "Voci di battaglia",
+"Volume das falas durante o combate. Cutscenes, exploração e menus não mudam. Pode ser alterado com o jogo aberto.": "Volume delle voci in combattimento. Filmati, esplorazione e menu non cambiano. Si può modificare anche a gioco aperto.",
+"Silenciar em segundo plano": "Silenzia in background",
+"Silencia o áudio do jogo quando a janela perde o foco. Pode ser alterado com o jogo aberto.": "Silenzia l'audio del gioco quando la finestra perde il focus. Si può modificare anche a gioco aperto.",
+"Música do Ataque em Cadeia": "Musica Assalto di gruppo",
+"Desligado mantém a música da batalha durante o Ataque em Cadeia. Pode ser alterado com o jogo aberto.": "Se disattivata, mantiene la musica di battaglia durante gli Assalti di gruppo. Si può modificare anche a gioco aperto.",
+"Exportar diagnóstico (.zip)": "Esporta diagnostica (.zip)",
+"Diagnóstico": "Diagnostica",
+"Salva logs, configurações e dados do PC em um arquivo .zip, sem saves.": "Salva log, impostazioni e dati del PC in un file .zip, senza salvataggi.",
+"Exportar .zip": "Esporta .zip",
+"Escolher onde salvar o diagnóstico": "Scegli dove salvare la diagnostica",
+"Diagnóstico salvo.": "Diagnostica salvata.",
+"Ícones do controle": "Icone del controller",
+"Estilo dos botões na tela do jogo. Automático segue o controle conectado. Pode ser alterado com o jogo aberto.": "Stile dei tasti mostrati nel gioco. Automatico segue il controller collegato. Si può modificare anche a gioco aperto.",
+"Ver novidades": "Novità",
+"Novidades da atualização": "Note dell'aggiornamento",
+"Sem notas para esta versão.": "Nessuna nota per questa versione."
 }

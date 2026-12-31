@@ -55,7 +55,7 @@ public static class LauncherUpdater
 {
     public const string DefaultOwner = "nyx2sw";
     public const string DefaultRepo = "XenobladeTrilogyRE";
-    public const string FallbackVersion = "0.7.4";
+    public const string FallbackVersion = "0.7.5";
 
     static readonly string[] UpdatableRuntimeDlls =
     [
@@ -621,6 +621,7 @@ public static class LauncherUpdater
         }
 
         CopyIfNeeded(Path.Combine(srcRuntime, PlatformFiles.Game), Path.Combine(targetDir, PlatformFiles.Game));
+        CopyIfNeeded(Path.Combine(srcRuntime, "prompts.bin"), Path.Combine(targetDir, "prompts.bin"));
         foreach (string dll in PlatformFiles.IsLinux ? new[] { PlatformFiles.Zstd, PlatformFiles.DlssBridge } : UpdatableRuntimeDlls)
             CopyIfNeeded(Path.Combine(srcRuntime, dll), Path.Combine(targetDir, dll));
         if (PlatformFiles.IsLinux)
@@ -653,7 +654,8 @@ public static class LauncherUpdater
 
     /// <summary>Synchronizes a manually extracted portable update on startup or before launch.</summary>
     public static (int FilesUpdated, int AddedHints) SyncBundledRuntimeIfOutdated(
-        string projectRoot, string installDir, Func<string, Stream?>? openOriginalMenuResource = null)
+        string projectRoot, string installDir, Func<string, Stream?>? openOriginalMenuResource = null,
+        Func<Stream?>? openPromptsResource = null)
     {
         if (string.IsNullOrWhiteSpace(projectRoot) || string.IsNullOrWhiteSpace(installDir) || GameRunner.IsGameRunning())
             return (0, 0);
@@ -662,6 +664,8 @@ public static class LauncherUpdater
         string srcRuntime = Path.Combine(normProject, "runtime");
         if (openOriginalMenuResource != null && File.Exists(Path.Combine(srcRuntime, PlatformFiles.Game)))
             RestoreBundledOriginalMenu(normProject, srcRuntime, openOriginalMenuResource);
+        if (openPromptsResource != null && File.Exists(Path.Combine(srcRuntime, PlatformFiles.Game)))
+            RestoreBundledPrompts(normProject, srcRuntime, openPromptsResource);
 
         using var transaction = new UpdateFileTransaction(normProject);
         if (!File.Exists(Path.Combine(srcRuntime, PlatformFiles.Game)) || !Directory.Exists(normInstall) ||
@@ -695,6 +699,26 @@ public static class LauncherUpdater
         }
         transaction.Commit();
         LauncherLog.Write("runtime-sync: restored original PC menu from launcher resources");
+    }
+
+    // Launchers through 0.7.4 replace the launcher EXE without knowing runtime/prompts.bin.
+    // Unpack or update prompts.bin from the new launcher's embedded resource before syncing into games/.
+    static void RestoreBundledPrompts(string projectRoot, string runtimeDir, Func<Stream?> openPrompts)
+    {
+        using var src = openPrompts();
+        if (src == null) return;
+        string dst = Path.Combine(runtimeDir, "prompts.bin");
+        if (File.Exists(dst) && new FileInfo(dst).Length == src.Length)
+        {
+            using var existing = File.OpenRead(dst);
+            if (System.Security.Cryptography.SHA256.HashData(existing).AsSpan()
+                .SequenceEqual(System.Security.Cryptography.SHA256.HashData(src)))
+                return;
+        }
+        using var transaction = new UpdateFileTransaction(projectRoot);
+        transaction.Copy(() => openPrompts() ?? throw new InvalidDataException("Recurso prompts.bin ausente."), dst);
+        transaction.Commit();
+        LauncherLog.Write("runtime-sync: restored prompts.bin from launcher resources");
     }
 
     public static void RecoverInterruptedUpdate(string projectRoot)

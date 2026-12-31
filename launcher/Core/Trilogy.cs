@@ -11,7 +11,7 @@ public sealed record LibraryPrefs(string DeExe = "", string Xc3Dir = "", bool Mi
     Dictionary<string,string>? Xc3Launch = null, string OneDir = "", Dictionary<string,string>? OneLaunch = null, bool OneChosen = false);
 public sealed record VideoProfile(string Window, string Fps, string Sync, string Latency, string Counter, string Revision,
     Dictionary<string,string>? Graphics = null);
-public sealed record LibraryTitle(string Id, bool Installed, string Folder, bool Running, bool Minimize, VideoProfile? Video, GraphicsOptions? Controls=null, string? Place=null, string[]? Texts=null, string? Text=null);
+public sealed record LibraryTitle(string Id, bool Installed, string Folder, bool Running, bool Minimize, VideoProfile? Video, GraphicsOptions? Controls=null, string? Place=null, string[]? Texts=null, string? Text=null, string? BattleVoice=null, string? MuteUnfocused=null, string? ChainAttackMusic=null, string? ControllerPrompts=null);
 
 public sealed class Trilogy
 {
@@ -95,7 +95,7 @@ public sealed class Trilogy
                 try { own = ReadProfile(Path.Combine(one,"xenoblade1.ini"),OneSaved()); }
                 catch (Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
                 { LauncherLog.Write("collection INI of 1: " + e.Message); }
-                return new(id,true,one,Active(PlatformFiles.One),prefs.MinimizeDe,own,CollectionGraphics.Options(one,true),null,Texts(one,true),Text(one,true));
+                return new(id,true,one,Active(PlatformFiles.One),prefs.MinimizeDe,own,CollectionGraphics.Options(one,true),null,Texts(one,true),Text(one,true),null,MuteUnfocused(one,true),null,ControllerPrompts(one,true));
             }
             bool exists = InstalledDe(prefs.DeExe);
             return new(id,exists,exists ? Path.GetDirectoryName(prefs.DeExe)! : "",exists && Active(prefs.DeExe),prefs.MinimizeDe,null);
@@ -110,7 +110,108 @@ public sealed class Trilogy
             catch (Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
             { LauncherLog.Write("collection INI: " + e.Message); }
         }
-        return new(id,present,present ? dir : "",running,prefs.MinimizeXc3,profile, present ? CollectionGraphics.Options(dir) : null, null, present ? Texts(dir) : null, present ? Text(dir) : null);
+        return new(id,present,present ? dir : "",running,prefs.MinimizeXc3,profile, present ? CollectionGraphics.Options(dir) : null, null, present ? Texts(dir) : null, present ? Text(dir) : null, present ? BattleVoice(dir) : null, present ? MuteUnfocused(dir,false) : null, present ? ChainAttackMusic(dir) : null, present ? ControllerPrompts(dir,false) : null);
+    }
+
+    static readonly string[] BattleVoiceChoices = ["0","10","20","30","40","50","60","70","80","90","100"];
+    static readonly string[] ControllerPromptsChoices = ["auto","switch","playstation","xbox"];
+    static readonly Regex BattleVoiceLine = new(@"(?mi)^([ \t]*battle_voice_volume[ \t]*=[ \t]*)([^;\s]*)");
+    static readonly Regex MuteUnfocusedLine = new(@"(?mi)^([ \t]*mute_unfocused[ \t]*=[ \t]*)([^;\s]*)");
+    static readonly Regex ChainAttackMusicLine = new(@"(?mi)^([ \t]*chain_attack_music[ \t]*=[ \t]*)([^;\s]*)");
+    static readonly Regex ControllerPromptsLine = new(@"(?mi)^([ \t]*controller_prompts[ \t]*=[ \t]*)([^;\s]*)");
+    static string ReadIniToggle(string dir, bool one, Regex line, string fallback)
+    {
+        try
+        {
+            var m = line.Match(File.ReadAllText(Path.Combine(dir, one ? "xenoblade1.ini" : "xenoblade3.ini")));
+            if (m.Success && m.Groups[2].Value is "0" or "1")
+                return m.Groups[2].Value;
+        }
+        catch (IOException) { }
+        return fallback;
+    }
+    static string MuteUnfocused(string dir, bool one) => ReadIniToggle(dir, one, MuteUnfocusedLine, "0");
+    static string ChainAttackMusic(string dir) => ReadIniToggle(dir, false, ChainAttackMusicLine, "1");
+    static string ControllerPrompts(string dir, bool one)
+    {
+        try
+        {
+            var m = ControllerPromptsLine.Match(File.ReadAllText(Path.Combine(dir, one ? "xenoblade1.ini" : "xenoblade3.ini")));
+            if (m.Success)
+            {
+                return m.Groups[2].Value.ToLowerInvariant() switch
+                {
+                    "switch" or "nintendo" or "1" => "switch",
+                    "playstation" or "ps" or "ps4" or "ps5" or "2" => "playstation",
+                    "xbox" or "3" => "xbox",
+                    _ => "auto"
+                };
+            }
+        }
+        catch (IOException) { }
+        return "auto";
+    }
+    static void WriteIniLiveOption(string folder, bool one, string key, Regex line, string value, string section = "Display")
+    {
+        string path = Path.Combine(folder, one ? "xenoblade1.ini" : "xenoblade3.ini");
+        if (new FileInfo(path).LinkTarget != null) throw new IOException("O INI deve ser um arquivo próprio da instalação.");
+        var old = File.ReadAllBytes(path);
+        string ini = new UTF8Encoding(false, true).GetString(old);
+        if (line.IsMatch(ini)) ini = line.Replace(ini, m => m.Groups[1].Value + value, 1);
+        else
+        {
+            var head = Regex.Match(ini, $@"(?mi)^[ \t]*\[{Regex.Escape(section)}\][^\r\n]*(\r?\n)");
+            if (!head.Success && !section.Equals("Display", StringComparison.OrdinalIgnoreCase))
+                head = Regex.Match(ini, @"(?mi)^[ \t]*\[display\][^\r\n]*(\r?\n)");
+            ini = head.Success ? ini.Insert(head.Index + head.Length, key + "=" + value + head.Groups[1].Value) : $"[{section}]\r\n{key}={value}\r\n" + ini;
+        }
+        var edited = Encoding.UTF8.GetBytes(ini);
+        if (!edited.AsSpan().SequenceEqual(old)) Atomic(path, edited, Revision(old));
+    }
+    static string BattleVoice(string dir)
+    {
+        try
+        {
+            var m = BattleVoiceLine.Match(File.ReadAllText(Path.Combine(dir,"xenoblade3.ini")));
+            if (m.Success && int.TryParse(m.Groups[2].Value, out int n))
+                return Math.Clamp(n,0,100).ToString();
+        }
+        catch (IOException) { }
+        return "100";
+    }
+    /// <summary>Battle voice volume in Xenoblade 3 (0 = muted, 100 = default). Live-reloaded by the engine even while running.</summary>
+    public void ChooseBattleVoice(string value)
+    {
+        var info = Inspect(Third);
+        if (!info.Installed) throw new InvalidOperationException("Localize o jogo primeiro.");
+        if (!BattleVoiceChoices.Contains(value)) throw new ArgumentException("Opção inválida.");
+        WriteIniLiveOption(info.Folder, false, "battle_voice_volume", BattleVoiceLine, value);
+    }
+    /// <summary>Mute audio when the game window loses focus (0 = off, 1 = on). Live-reloaded by XC1 and XC3 engines.</summary>
+    public void ChooseMuteUnfocused(string value, string id = Third)
+    {
+        CheckId(id);
+        var info = Inspect(id);
+        if (!info.Installed || (id == First && !InstalledOne(info.Folder))) throw new InvalidOperationException("Localize o jogo primeiro.");
+        if (value is not ("0" or "1")) throw new ArgumentException("Opção inválida.");
+        WriteIniLiveOption(info.Folder, id == First, "mute_unfocused", MuteUnfocusedLine, value);
+    }
+    /// <summary>Chain Attack BGM override in Xenoblade 3 (1 = original game behavior, 0 = keep battle music). Live-reloaded.</summary>
+    public void ChooseChainAttackMusic(string value)
+    {
+        var info = Inspect(Third);
+        if (!info.Installed) throw new InvalidOperationException("Localize o jogo primeiro.");
+        if (value is not ("0" or "1")) throw new ArgumentException("Opção inválida.");
+        WriteIniLiveOption(info.Folder, false, "chain_attack_music", ChainAttackMusicLine, value);
+    }
+    /// <summary>In-game controller button prompt icons (auto, switch, playstation, xbox). Live-reloaded by XC1 and XC3 engines.</summary>
+    public void ChooseControllerPrompts(string value, string id = Third)
+    {
+        CheckId(id);
+        var info = Inspect(id);
+        if (!info.Installed || (id == First && !InstalledOne(info.Folder))) throw new InvalidOperationException("Localize o jogo primeiro.");
+        if (!ControllerPromptsChoices.Contains(value)) throw new ArgumentException("Opção inválida.");
+        WriteIniLiveOption(info.Folder, id == First, "controller_prompts", ControllerPromptsLine, value, "Input");
     }
 
     // The Portuguese text of Xenoblade 1 and 3: which files this copy has, and the one its .ini asks for
@@ -306,9 +407,9 @@ public sealed class Trilogy
         foreach(var key in new[]{"SNX_XC3_FPS","SNX_XC3_MAE_TRACE","SNX_XC3_OPTIONS_TRACE","SNX_FRAME_TIMES"})
             start.Environment.Remove(key);
         start.Environment["SNX_OVERLAY"]="0";
-        start.Environment["SNX_XC3_MAE"]="1";
+        start.Environment["SNX_XC3_MAE"]="2";
         start.Environment["SNX_XC3_MAE_PACE"]="2";
-        start.Environment["SNX_XC3_GPU_CB"]="live";
+        start.Environment["SNX_XC3_GPU_CB"]="1";
         // The legacy v29 and other XC3 installations keep their own command path.
         using (var game=File.OpenRead(start.FileName))
         {
@@ -435,7 +536,7 @@ public sealed class Trilogy
                 "E3E385F0C7868FFD85308D7193C857583DDED010DA2163DFB84D60B0FE664CA8" or
                 "B9311E778E618B3A33F827CF3376F86DDDD5BAFDEDB481A83097ED56BF07BE9E")
             {
-                start.Environment["SNX_XC3_GPU_CB"]="ahead";
+                start.Environment["SNX_XC3_GPU_CB"]="1";
                 start.Environment["SNX_XC3_MAE_PR"]="1";
                 start.Environment["SNX_MAE2"]="observe";
                 start.Environment["SNX_MAE2_LEARN"]="1";
@@ -465,8 +566,8 @@ public sealed class Trilogy
         foreach(var key in start.Environment.Keys.Where(k=>k.StartsWith("SNX_",StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
         if(present) start.Environment["SNX_MARINE_TITLE"]="xc1";
         start.Environment["SNX_OVERLAY"]="0";
-        start.Environment["SNX_XC3_MAE"]="1";
-        start.Environment["SNX_XC3_GPU_CB"]="live";
+        start.Environment["SNX_XC3_MAE"]="2";
+        start.Environment["SNX_XC3_GPU_CB"]="1";
         start.Environment["SNX_XC3_MAE_PR"]="1";
         if(graphics["upscale"]=="dlss_native") start.Environment["SNX_XC3_LEAF_RESOLVE"]="1"; // steadier edges on leaves and grass, as in Xenoblade 3
         // the farther scenery comes in files of its own: without them, the game's distances

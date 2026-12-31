@@ -145,7 +145,8 @@ public sealed partial class Backend
 
     (int FilesUpdated, int AddedHints) SyncBundledRuntime(string installDir) =>
         LauncherUpdater.SyncBundledRuntimeIfOutdated(projectRoot, installDir,
-            file => typeof(Backend).Assembly.GetManifestResourceStream($"pc_ui/{file}"));
+            file => typeof(Backend).Assembly.GetManifestResourceStream($"pc_ui/{file}"),
+            () => typeof(Backend).Assembly.GetManifestResourceStream("prompts.bin"));
 
     void HandleReady()
     {
@@ -434,6 +435,11 @@ public sealed partial class Backend
                 PushLogs();
                 break;
 
+            case "system.exportDiagnostics":
+                if (ExportDiagnostics((string?)m["path"]) is { Length: > 0 } diagNotice)
+                    Toast(diagNotice);
+                break;
+
             case "system.switchInstall":
                 var targetDir = (string?)m["path"] ?? "";
                 SwitchInstallDir(targetDir);
@@ -675,6 +681,7 @@ public sealed partial class Backend
     {
         var ini = IniSettings.Load(install.IniPath);
         ini.Set("Display", "docked", "1");
+        ini.Set("Display", "mute_unfocused", "0");
         ini.Set("Display", "window_mode", "borderless");
         ini.Set("Display", "output_resolution", "desktop");
         ini.Set("Graphics", "vsync", "1");
@@ -695,6 +702,7 @@ public sealed partial class Backend
         ini.Set("Graphics", "ssgi", "0");
         ini.Set("Graphics", "ssr", "0");
         ini.Set("Performance", "show_fps", "0");
+        ini.Set("Input", "controller_prompts", "auto");
         ini.Set("Input", "amiibo", "0");
         ini.Set("Network", "discord_presence", "1");
         ini.SaveAtomic();
@@ -1395,7 +1403,7 @@ public sealed partial class Backend
                     Environment.ProcessPath,
                     prog =>
                     {
-                        SendUpdate(prog.Percent);
+                        SendUpdate(prog.Percent, prog.Stage, prog.Detail);
                         Send(new JsonObject
                         {
                             ["t"] = "updateProgress",

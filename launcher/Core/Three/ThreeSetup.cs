@@ -25,7 +25,7 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
     const long Reserve = 8L << 30; // the game extracted, and what is left free on the drive
     // Better with them, and the game opens without: DLSS, the farther scenery, the model of details
     static readonly string[] Extras =
-        [PlatformFiles.DlssBridge, PlatformFiles.DlssLibrary, "libxess.dll", "mae-distance-long.bin", "mae-distance-max.bin", "mae-lod-xc3-300.txt"];
+        [PlatformFiles.DlssBridge, PlatformFiles.DlssLibrary, "libxess.dll", "prompts.bin", "mae-distance-long.bin", "mae-distance-max.bin", "mae-lod-xc3-300.txt"];
 
     /// <summary>Own: what only Xenoblade 3 uses. Program: the engine, the same one for both games, with its libraries beside it.</summary>
     sealed record Engines(string Own, string Program, string Shared)
@@ -50,8 +50,8 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
 
     /// <summary>The engine of Xenoblade 3 that comes with the launcher.</summary>
     string[] Carried => one ?
-        [PlatformFiles.One, PlatformFiles.DlssBridge, "xc1-pc.bin", "xc1-ptbr.bin", "pc_ui/" + PlatformFiles.Presence, VersionFile, "xenoblade1.hints"] :
-        ["mae-lod-xc3-300.txt", "pc_ui/" + PlatformFiles.Presence, "xc3-ptbr.bin", "xc3-ptbr-jp.bin", VersionFile, "xenoblade3.hints"]; // the hints last: they say the folder is whole
+        [PlatformFiles.One, PlatformFiles.DlssBridge, "prompts.bin", "xc1-pc.bin", "xc1-ptbr.bin", "pc_ui/" + PlatformFiles.Presence, VersionFile, "xenoblade1.hints"] :
+        ["prompts.bin", "mae-lod-xc3-300.txt", "pc_ui/" + PlatformFiles.Presence, "xc3-ptbr.bin", "xc3-ptbr-jp.bin", VersionFile, "xenoblade3.hints"]; // the hints last: they say the folder is whole
 
     /// <summary>Who came from an older launcher by its own update has the engine but not this folder: it is taken out of the launcher.</summary>
     public void Unpack()
@@ -312,6 +312,7 @@ public sealed class ThreeSetup(string projectRoot, Func<string> graphicsLanguage
             Copy(engine.Program, Path.Combine(runtime, Program));
             if (!one) IconSwap.PutFirst(Path.Combine(runtime, Program), 103); // the cover of 3 in front of the one of 2
             if (engine.Extra(PlatformFiles.DlssBridge) is { } bridge) Copy(bridge, Path.Combine(runtime, PlatformFiles.DlssBridge));
+            if (engine.Extra("prompts.bin") is { } prompts) Copy(prompts, Path.Combine(runtime, "prompts.bin"));
             foreach (var f in Texts) if (File.Exists(Path.Combine(engine.Own, f)) && !Fuller(Path.Combine(runtime, f), Path.Combine(engine.Own, f))) Copy(Path.Combine(engine.Own, f), Path.Combine(runtime, f));
             if (Directory.Exists(Path.Combine(engine.Own, "pc_ui")))
                 foreach (var f in Directory.EnumerateFiles(Path.Combine(engine.Own, "pc_ui"))) Copy(f, Path.Combine(Data(at), "pc_ui", Path.GetFileName(f)));

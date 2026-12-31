@@ -35,10 +35,21 @@ public sealed partial class Backend
     }
 
     /// <summary>The first screen's own word of it, which does not need the rest of the page to be running.</summary>
-    void SendUpdate(double percent = 0)
+    void SendUpdate(double percent = 0, string? stage = null, string? detail = null)
     {
         if (lastUpdateCheck is { HasUpdate: true } found)
-            host.Post(JsonSerializer.Serialize(new { t = "update", tag = found.LatestTag, applying = updateApplying, percent = Math.Floor(percent) }, JsonOpts));
+            host.Post(JsonSerializer.Serialize(new
+            {
+                t = "update",
+                tag = found.LatestTag,
+                current = found.CurrentVersion,
+                name = found.ReleaseName,
+                notes = found.ReleaseNotes,
+                applying = updateApplying,
+                percent = Math.Floor(percent),
+                stage = stage ?? "",
+                detail = detail ?? ""
+            }, JsonOpts));
     }
 
     void PlayFromOutside()
